@@ -40,5 +40,12 @@
 * [x] Сверить `1.int` со скриншотом Grid Diagram из оригинального HINT 2.2 и аналитическим балансом: все 12 потоков, пинч `60.0 | 41.5`, $Q_{H,\min} = 1811.263$ кВт и $Q_{C,\min} = 1810.266$ кВт совпали на 100% — закреплено как Golden-тест (`golden_test_1_int_matches_hint_2_2_screenshot_and_exact_balance`).
 * [x] Ветка `feat/area-cost-targeting`: реализованы **Area Target** (Bath Formula с поддержкой фазовых переходов и сбалансированных кривых с утилитами), **$N_{\min}$** (Above / Below / MER / Overall), **Cost Target** (CAPEX / OPEX / TAC, аннуитет, Lang Factor), **свипы и оптимизация $\Delta T_{\min}$**, а также **Pinch Feasibility** (проверка критериев числа потоков и $CP$ выше и ниже пинча). Все 8 тестов и `cargo clippy --tests -- -D warnings` проходят чисто.
 * [x] Добавлены [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md) и [docs/DEV_RUNBOOK.md](docs/DEV_RUNBOOK.md) (единый стандарт веток, коммитов и шпаргалка окружения, перенесённые и адаптированные из проекта `site`).
-* [ ] Создать приватный репозиторий GitHub `Shyrokow/hinttoR` и запушить `main` и `dev`.
-* [ ] Следующий этап: поднять **каркас Tauri v2 + React/TS (MVP UI)** + позже сверить табличные формулы стоимости в `Ghidra`.
+* [x] Создан приватный репозиторий GitHub `Shyrokow/hinttoR` и запушены ветки `main` и `dev`.
+* [x] Ветка `feat/core-hen-engine`: реализован полноценный **движок сети теплообменников (`hen.rs`)** по правилам HINT 2.2:
+  * постановка **рекуперативных**, **нагревательных (Hot Utility)** и **охлаждающих (Cold Utility)** теплообменников (`place_above_pinch`, `place_below_pinch`, `place_from_inlets`, `add_exchanger_explicit`) со спецификациями `Duty`, `HotOutletTemp`, `ColdOutletTemp` и `TickOff`;
+  * **разбиение потоков (`StreamSplit`)** и расчёт температуры смешения ветвей;
+  * проверка **всех правил пинч-дизайна** и 2-го начала: `TEMP_CROSSOVER`, `DT_MIN_VIOLATION`, `WRONG_STREAM_KIND`, `OVER_ASSIGNED_DUTY`, **перенос тепла через пинч (`CROSS_PINCH_MATCH`)**, **холодная утилита выше пинча (`COLD_UTILITY_ABOVE_PINCH`)**, **горячая утилита ниже пинча (`HOT_UTILITY_BELOW_PINCH`)**;
+  * расчёт $U$, $\Delta T_{\text{LM}}$, поправочного коэффициента $F_T$ для многокорпусных 1-2 ТО (Bowman-Mueller-Nagle), площади, CAPEX и OPEX;
+  * **Remaining Problem Analysis** (прогноз энергетического и площадного штрафа для частично собранной сети);
+  * протестировано на полной MER-сети с разбиением потоков (Linnhoff 4-stream) и на реальной 3-корпусной выпарной установке из `1.int` (2 рекуперативных + 1 нагреватель + 1 холодильник, штраф энергии = `0.00 кВт`). Итого **14/14 тестов** + строгий `cargo clippy --tests -- -D warnings` чисто.
+* [ ] Следующий этап: поднять **каркас Tauri v2 + React/TS (MVP UI)** (или сначала добавить `Loops & Paths` / JSON I/O в `hint-core`).
