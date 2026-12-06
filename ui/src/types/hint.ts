@@ -1,3 +1,21 @@
+export type TemperatureScale = "Celsius" | "Kelvin";
+export type StreamKind = "Hot" | "Cold";
+export type UtilityKind = "Hot" | "Cold";
+export type ExchangerKind = "Recuperative" | "Heater" | "Cooler" | "Invalid";
+export type IssueSeverity = "Error" | "Warning";
+export type PlacementMode = "AbovePinch" | "BelowPinch" | "FromInlets";
+export type PinchProblemKind =
+  | "Pinched"
+  | "ThresholdHotOnly"
+  | "ThresholdColdOnly"
+  | "BalancedZeroUtilities";
+export type AlphaModelKind = "ConstantAlpha" | "IncrementalAlpha";
+export type StructuralModKind =
+  | "Resequencing"
+  | "Repiping"
+  | "AddingNewMatch"
+  | "StreamSplitting";
+
 export interface Rect {
   left: number;
   top: number;
@@ -11,13 +29,52 @@ export interface CostCorrelation {
   c: number;
 }
 
+export interface PhysicalProperties {
+  thermal_conductivity: number;
+  viscosity: number;
+  density: number;
+  liquid_density: number;
+  vapour_density: number;
+  heat_capacity: number;
+  velocity: number;
+  tube_diameter: number;
+  heat_of_vaporization: number;
+  surface_tension: number;
+  fin_height: number;
+  fin_thickness: number;
+  fin_pitch: number;
+  inside_diameter: number;
+  outside_diameter: number;
+  vessel_diameter: number;
+  coil_diameter: number;
+  agitator_diameter: number;
+  rotational_speed: number;
+  plate_pitch: number;
+}
+
+export interface IntegrityArea {
+  id: number;
+  name: string;
+  color: string;
+  stream_ids: number[];
+}
+
+export interface ProjectEconomics {
+  op_cost_hot: number;
+  op_cost_cold: number;
+  h_hot_util: number;
+  h_cold_util: number;
+  t_hot_util_offset: number;
+  t_cold_util_offset: number;
+  interest_rate: number;
+  lang_factor: number;
+  payback_years: number;
+}
+
 export interface TempEnthalpyPoint {
   temperature: number;
   enthalpy: number;
 }
-
-export type StreamKind = "Hot" | "Cold";
-export type UtilityKind = "Hot" | "Cold";
 
 export interface Stream {
   id: number;
@@ -27,6 +84,11 @@ export interface Stream {
   cost: CostCorrelation;
   points: TempEnthalpyPoint[];
   diagram_rect: Rect;
+  dt_shift?: number | null;
+  fouling_m2k_per_w?: number;
+  physical_props?: PhysicalProperties;
+  htc_correlation_id?: number | null;
+  integrity_area_id?: number | null;
 }
 
 export interface Project {
@@ -38,6 +100,24 @@ export interface Project {
   diagram_font: string;
   streams: Stream[];
   trailing_bytes_len: number;
+  economics: ProjectEconomics;
+  temperature_scale: TemperatureScale;
+}
+
+export interface UtilitySpec {
+  t_supply: number;
+  t_target: number;
+  h: number;
+  unit_cost: number;
+}
+
+export interface CostModel {
+  exchanger_cost: CostCorrelation;
+  interest_rate: number;
+  lifetime_years: number;
+  lang_factor: number;
+  hot_utility: UtilitySpec | null;
+  cold_utility: UtilitySpec | null;
 }
 
 export interface Utility {
@@ -60,15 +140,11 @@ export type ExchangerSide =
   | { ProcessStream: { stream_id: number; branch: number | null } }
   | { Utility: { utility_id: number } };
 
-export type ExchangerKind = "Recuperative" | "Heater" | "Cooler" | "Invalid";
-
 export type ExchangerSpec =
   | { Duty: number }
   | { HotOutletTemp: number }
   | { ColdOutletTemp: number }
   | "TickOff";
-
-export type PlacementMode = "AbovePinch" | "BelowPinch" | "FromInlets";
 
 export interface HeatExchanger {
   id: number;
@@ -84,20 +160,14 @@ export interface HeatExchanger {
   cost_override: CostCorrelation | null;
 }
 
-export interface UtilitySpec {
-  t_supply: number;
-  t_target: number;
-  h: number;
-  unit_cost: number;
-}
-
-export interface CostModel {
-  exchanger_cost: CostCorrelation;
-  interest_rate: number;
-  lifetime_years: number;
-  lang_factor: number;
-  hot_utility: UtilitySpec | null;
-  cold_utility: UtilitySpec | null;
+export interface AnalysisSettings {
+  use_1_2_shells: boolean;
+  x_p: number;
+  max_shell_area: number;
+  split_capex_above_below: boolean;
+  t_ambient_k: number;
+  existing_area_m2: number | null;
+  existing_hot_utility_kw: number | null;
 }
 
 export interface WorkspaceDocument {
@@ -107,6 +177,9 @@ export interface WorkspaceDocument {
   splits: StreamSplit[];
   exchangers: HeatExchanger[];
   cost_model: CostModel;
+  integrity_areas: IntegrityArea[];
+  active_integrity_area_ids: number[];
+  settings: AnalysisSettings;
 }
 
 export interface CascadeInterval {
@@ -115,6 +188,8 @@ export interface CascadeInterval {
   sum_cp_hot: number;
   sum_cp_cold: number;
   delta_h: number;
+  heat_in: number;
+  heat_out: number;
 }
 
 export interface CurvePoint {
@@ -122,15 +197,38 @@ export interface CurvePoint {
   temperature: number;
 }
 
+export interface GccPocket {
+  above_pinch: boolean;
+  t_top_shifted: number;
+  t_bottom_shifted: number;
+  h_base: number;
+  h_peak: number;
+  polygon: CurvePoint[];
+}
+
+export interface DrivingForcePoint {
+  enthalpy: number;
+  t_cold: number;
+  t_hot: number;
+  dt: number;
+}
+
 export interface PinchResult {
   dt_min: number;
   q_hot_min: number;
   q_cold_min: number;
+  total_hot_duty: number;
+  total_cold_duty: number;
+  max_heat_recovery: number;
+  problem_kind: PinchProblemKind;
+  threshold_dt: number | null;
   pinch_temperatures_shifted: number[];
   intervals: CascadeInterval[];
   grand_composite_curve: CurvePoint[];
+  gcc_pockets: GccPocket[];
   hot_composite_curve: CurvePoint[];
   cold_composite_curve: CurvePoint[];
+  driving_force_plot: DrivingForcePoint[];
 }
 
 export interface UnitTargets {
@@ -144,20 +242,6 @@ export interface UnitTargets {
   n_min_overall: number;
 }
 
-export interface TargetSummary {
-  dt_min: number;
-  q_hot_min: number;
-  q_cold_min: number;
-  t_pinch_hot: number | null;
-  t_pinch_cold: number | null;
-  units: UnitTargets;
-  area_min: number;
-  operating_cost: number;
-  capital_cost_total: number;
-  capital_cost_annual: number;
-  total_annual_cost: number;
-}
-
 export interface AreaInterval {
   h_low: number;
   h_high: number;
@@ -167,12 +251,83 @@ export interface AreaInterval {
   t_cold_high: number;
   dt_lm: number;
   area: number;
+  ft_1_2: number;
+  area_1_2: number;
+  active_streams: number;
+  shells_fractional: number;
+  above_pinch: boolean;
 }
 
 export interface AreaTargetResult {
   total_area: number;
+  total_area_1_2: number;
+  area_above_pinch: number;
+  area_below_pinch: number;
+  area_1_2_above: number;
+  area_1_2_below: number;
+  shells_exact_above: number;
+  shells_exact_below: number;
+  shells_above: number;
+  shells_below: number;
+  shells_total: number;
   includes_utilities: boolean;
   intervals: AreaInterval[];
+}
+
+export interface TargetSummary {
+  dt_min: number;
+  q_hot_min: number;
+  q_cold_min: number;
+  t_pinch_hot: number | null;
+  t_pinch_cold: number | null;
+  units: UnitTargets;
+  area_min: number;
+  area_1_2: number;
+  shells_total: number;
+  shells_above: number;
+  shells_below: number;
+  operating_cost: number;
+  capital_cost_total: number;
+  capital_cost_ap_bp: number;
+  capital_cost_annual: number;
+  total_annual_cost: number;
+  problem_kind: PinchProblemKind;
+  is_topological_jump: boolean;
+}
+
+export interface UtilityAllocation {
+  utility_id: number;
+  name: string;
+  kind: UtilityKind;
+  t_supply: number;
+  t_target: number;
+  t_shifted_high: number;
+  t_shifted_low: number;
+  assigned_duty_kw: number;
+  max_feasible_duty_kw: number;
+  annual_cost: number;
+}
+
+export interface UtilityPinch {
+  utility_id: number;
+  utility_name: string;
+  kind: UtilityKind;
+  t_shifted: number;
+  t_hot_actual: number;
+  t_cold_actual: number;
+}
+
+export interface UtilityPlacementResult {
+  allocations: UtilityAllocation[];
+  utility_pinches: UtilityPinch[];
+  ugcc_hot_curve: CurvePoint[];
+  ugcc_cold_curve: CurvePoint[];
+  total_hot_covered: number;
+  total_cold_covered: number;
+  uncovered_hot: number;
+  uncovered_cold: number;
+  total_annual_utility_cost: number;
+  fully_covered: boolean;
 }
 
 export interface PinchStreamInfo {
@@ -206,8 +361,6 @@ export interface FeasibilityReport {
   above: SideFeasibility;
   below: SideFeasibility;
 }
-
-export type IssueSeverity = "Error" | "Warning";
 
 export interface HenIssue {
   severity: IssueSeverity;
@@ -265,6 +418,24 @@ export interface NetworkEvaluation {
   is_complete: boolean;
   has_errors: boolean;
   issues: HenIssue[];
+}
+
+export interface ExchangerProfilePoint {
+  q_kw: number;
+  t_hot: number;
+  t_cold: number;
+  dt: number;
+}
+
+export interface DfpExchangerSegment {
+  exchanger_id: number;
+  name: string;
+  kind: ExchangerKind;
+  duty: number;
+  t_cold_1: number;
+  dt_1: number;
+  t_cold_2: number;
+  dt_2: number;
 }
 
 export interface RemainingProblemResult {
@@ -331,19 +502,78 @@ export interface ShiftCostPoint {
   total_annual_cost: number;
 }
 
+export interface DisturbancePath {
+  from_stream_id: number;
+  to_stream_id: number;
+  exchanger_ids: number[];
+}
+
+export interface DisturbancesMatrix {
+  stream_ids: number[];
+  stream_labels: string[];
+  matrix: boolean[][];
+  paths: DisturbancePath[];
+  reachable_pairs_count: number;
+}
+
+export interface ExergyCurvePoint {
+  enthalpy: number;
+  carnot_factor: number;
+  temperature_k: number;
+}
+
+export interface ExchangerExergyRow {
+  exchanger_id: number;
+  name: string;
+  exergy_supplied_kw: number;
+  exergy_received_kw: number;
+  irreversibility_kw: number;
+  rational_efficiency_pct: number;
+}
+
+export interface ExergyAnalysisResult {
+  t_ambient_k: number;
+  target_required_exergy_kw: number;
+  target_recovered_exergy_kw: number;
+  target_irreversibility_kw: number;
+  installed_required_exergy_kw: number;
+  installed_recovered_exergy_kw: number;
+  installed_irreversibility_kw: number;
+  installed_rational_efficiency_pct: number;
+  hot_exergy_cc: ExergyCurvePoint[];
+  cold_exergy_cc: ExergyCurvePoint[];
+  exergy_gcc: ExergyCurvePoint[];
+  exchanger_rows: ExchangerExergyRow[];
+}
+
+export interface PlusMinusHint {
+  stream_id: number;
+  stream_name: string;
+  kind: StreamKind;
+  region: string;
+  action: string;
+  effect: string;
+}
+
 export interface WorkspaceAnalysis {
   document: WorkspaceDocument;
   pinch: PinchResult;
   targets: TargetSummary;
   process_area: AreaTargetResult;
+  utility_placement: UtilityPlacementResult;
   feasibility: FeasibilityReport;
   hen_eval: NetworkEvaluation;
+  dfp_exchangers: DfpExchangerSegment[];
+  exchanger_profiles: Record<string, ExchangerProfilePoint[]>;
   remaining_problem: RemainingProblemResult;
   nam: NodeAdjacencyMatrix;
   nam_dat: string;
   max_tree: MaximumTree;
   loops: HeatLoadLoop[];
   paths: HeatLoadPath[];
+  disturbances: DisturbancesMatrix;
+  exergy: ExergyAnalysisResult;
+  plus_minus_hints: PlusMinusHint[];
 }
 
 export interface SampleFileInfo {
@@ -368,28 +598,206 @@ export interface PlaceExchangerRequest {
   shells: number;
 }
 
-export function streamSupplyT(s: Stream): number {
+export interface HtcEstimate {
+  correlation: string;
+  label: string;
+  formula: string;
+  re: number | null;
+  pr: number | null;
+  nu: number | null;
+  h_w_m2k: number;
+  h_kw_m2k: number;
+}
+
+export interface ThermalVerificationInput {
+  duty_kw: number;
+  t_hot_in: number;
+  t_hot_out: number;
+  t_cold_in: number;
+  t_cold_out: number;
+  alpha_hot_w_m2k: number;
+  alpha_cold_w_m2k: number;
+  fouling_hot_m2k_per_w: number;
+  fouling_cold_m2k_per_w: number;
+  wall_thickness_m: number;
+  wall_conductivity_w_mk: number;
+  heat_loss_fraction: number;
+  shells: number;
+  installed_area_m2: number | null;
+}
+
+export interface ThermalVerificationResult {
+  design_duty_kw: number;
+  total_resistance_m2k_per_w: number;
+  u_clean_w_m2k: number;
+  u_dirty_w_m2k: number;
+  u_dirty_kw_m2k: number;
+  r_param: number;
+  p_param: number;
+  dt_lm: number | null;
+  ft_factor: number | null;
+  min_shells_1_2: number;
+  required_area_m2: number | null;
+  surface_margin_pct: number | null;
+}
+
+export interface LangItem {
+  key: string;
+  label_ru: string;
+  factor: number;
+}
+
+export interface LangFactorBreakdown {
+  process_type: string;
+  total: number;
+  items: LangItem[];
+}
+
+export interface CostCatalogResponse {
+  cepci_base: number;
+  equipment: {
+    id: string;
+    name_en: string;
+    name_ru: string;
+    area_min_m2: number;
+    area_max_m2: number;
+    base_cost: CostCorrelation;
+  }[];
+  materials: { id: string; name_en: string; name_ru: string; factor: number }[];
+  pressures: { id: string; label: string; factor: number }[];
+  lang_fluids: LangFactorBreakdown;
+  lang_fluids_solids: LangFactorBreakdown;
+  lang_solids: LangFactorBreakdown;
+}
+
+export interface RetrofitCurvePoint {
+  dt_min: number;
+  energy_kw: number;
+  target_area_m2: number;
+  area_const_alpha_m2: number;
+  area_inc_alpha_m2: number;
+  energy_savings_kw: number;
+  annual_savings_usd: number;
+  investment_usd: number;
+  payback_years: number | null;
+}
+
+export interface RetrofitAnalysisResult {
+  existing_energy_kw: number;
+  existing_area_m2: number;
+  target_area_at_existing_e: number;
+  area_efficiency_alpha: number;
+  recommended_alpha_model: AlphaModelKind;
+  potential_savings_kw: number;
+  curve: RetrofitCurvePoint[];
+  network_pinch_matches: {
+    exchanger_id: number;
+    name: string;
+    min_approach_dt: number;
+    duty_kw: number;
+    t_hot_pinch_side: number;
+    t_cold_pinch_side: number;
+  }[];
+  network_pinch_matches_process_pinch: boolean;
+  recommendations: {
+    kind: StructuralModKind;
+    priority: number;
+    title: string;
+    detail: string;
+  }[];
+}
+
+export type SensitivityParameter =
+  | { StreamSupplyTemp: { stream_id: number } }
+  | { StreamMcp: { stream_id: number } }
+  | "DtMin";
+
+export interface SensitivityPoint {
+  param_value: number;
+  q_hot_min: number;
+  q_cold_min: number;
+  t_pinch_hot: number | null;
+  area_min: number;
+  operating_cost: number;
+  capital_cost_annual: number;
+  total_annual_cost: number;
+}
+
+export interface SensitivityResult {
+  parameter: SensitivityParameter;
+  label: string;
+  base_value: number;
+  points: SensitivityPoint[];
+  elasticity_qh: number;
+  elasticity_qc: number;
+  elasticity_tac: number;
+}
+
+export interface FurnaceEvaluation {
+  t_adiabatic: number;
+  t_stack: number;
+  cp_flue_gas: number;
+  q_fuel_kw: number;
+  q_stack_loss_kw: number;
+  thermal_efficiency_pct: number;
+}
+
+export interface ReportSections {
+  include_streams: boolean;
+  include_cascade_and_targets: boolean;
+  include_utilities: boolean;
+  include_exchangers_and_rpa: boolean;
+  include_loops_and_disturbances: boolean;
+  include_exergy: boolean;
+}
+
+export interface GeneratedReport {
+  html: string;
+  markdown: string;
+}
+
+/** Utility helpers for Stream domain fields */
+export function streamTs(s: Stream): number {
   return s.points[0]?.temperature ?? 0;
 }
-
-export function streamTargetT(s: Stream): number {
+export function streamTt(s: Stream): number {
   return s.points[s.points.length - 1]?.temperature ?? 0;
 }
-
-export function streamDeltaH(s: Stream): number {
+export function streamDh(s: Stream): number {
   if (s.points.length < 2) return 0;
   return s.points[s.points.length - 1].enthalpy - s.points[0].enthalpy;
 }
-
 export function streamKind(s: Stream): StreamKind {
-  const dh = streamDeltaH(s);
+  const dh = streamDh(s);
   if (dh < 0) return "Hot";
   if (dh > 0) return "Cold";
-  return streamSupplyT(s) >= streamTargetT(s) ? "Hot" : "Cold";
+  return streamTs(s) >= streamTt(s) ? "Hot" : "Cold";
 }
-
 export function streamMcp(s: Stream): number | null {
-  const dt = Math.abs(streamSupplyT(s) - streamTargetT(s));
-  if (dt < 1e-9) return null;
-  return Math.abs(streamDeltaH(s)) / dt;
+  const dt = Math.abs(streamTs(s) - streamTt(s));
+  return dt < 1e-9 ? null : Math.abs(streamDh(s)) / dt;
+}
+export function defaultPhysicalProps(): PhysicalProperties {
+  return {
+    thermal_conductivity: 0.6,
+    viscosity: 0.001,
+    density: 1000.0,
+    liquid_density: 1000.0,
+    vapour_density: 1.0,
+    heat_capacity: 4180.0,
+    velocity: 2.0,
+    tube_diameter: 0.1,
+    heat_of_vaporization: 20000.0,
+    surface_tension: 0.055,
+    fin_height: 0.01,
+    fin_thickness: 0.002,
+    fin_pitch: 0.006,
+    inside_diameter: 0.08,
+    outside_diameter: 0.1,
+    vessel_diameter: 1.0,
+    coil_diameter: 0.05,
+    agitator_diameter: 0.1,
+    rotational_speed: 50.0,
+    plate_pitch: 0.05,
+  };
 }
