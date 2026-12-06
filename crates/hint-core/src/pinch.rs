@@ -127,10 +127,10 @@ fn extract_segments(streams: &[Stream]) -> Vec<Segment> {
 fn dedup_sorted(values: &mut Vec<f64>) {
     let mut out: Vec<f64> = Vec::with_capacity(values.len());
     for &v in values.iter() {
-        if let Some(&last) = out.last() {
-            if (v - last).abs() < EPS {
-                continue;
-            }
+        if let Some(&last) = out.last()
+            && (v - last).abs() < EPS
+        {
+            continue;
         }
         out.push(v);
     }
@@ -305,13 +305,12 @@ pub fn analyze_pinch(streams: &[Stream], dt_min: f64) -> PinchResult {
     // Standard convention: any interior (or active) temperature where cascade touches 0.
     let mut pinch_temperatures_shifted: Vec<f64> = Vec::new();
     for pt in &grand_composite_curve {
-        if pt.enthalpy.abs() <= 1e-6 {
-            if !pinch_temperatures_shifted
+        if pt.enthalpy.abs() <= 1e-6
+            && !pinch_temperatures_shifted
                 .iter()
                 .any(|&t| (t - pt.temperature).abs() < EPS)
-            {
-                pinch_temperatures_shifted.push(pt.temperature);
-            }
+        {
+            pinch_temperatures_shifted.push(pt.temperature);
         }
     }
 

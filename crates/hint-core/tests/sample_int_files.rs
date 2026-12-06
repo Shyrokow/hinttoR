@@ -1,21 +1,128 @@
 use std::path::PathBuf;
 
+use hint_core::feasibility::analyze_feasibility;
 use hint_core::legacy_int::load_int_file;
 use hint_core::pinch::analyze_pinch;
+use hint_core::targeting::{compute_area_target, evaluate_targets, optimize_dt_min, CostModel, UtilitySpec};
+
+fn workspace_root() -> PathBuf {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    manifest_dir.parent().unwrap().parent().unwrap().to_path_buf()
+}
+
+#[test]
+fn golden_test_1_int_matches_hint_2_2_screenshot_and_exact_balance() {
+    let path = workspace_root().join("1.int");
+    if !path.exists() {
+        return;
+    }
+
+    let project = load_int_file(&path).expect("Failed to parse 1.int");
+    assert_eq!(project.format_version, 22);
+    assert_eq!(project.streams.len(), 12);
+    assert!((project.dt_min - 18.5).abs() < 1e-6);
+
+    // Verify all 12 streams against the verified HINT 2.2 Grid Diagram screenshot.
+    let expected_streams: [(f64, f64, f64, Option<f64>); 12] = [
+        (120.0, 40.0, -234.8, Some(2.935)),
+        (98.7, 40.0, -162.893, Some(2.775)),
+        (78.5, 40.0, -112.959, Some(2.934)),
+        (98.7, 98.7, -1494.79, None),
+        (78.5, 78.5, -1617.8, None),
+        (57.6, 57.6, -1697.97, None),
+        (57.6, 40.0, -52.976, Some(3.01)),
+        (60.0, 30.0, -58.32, Some(1.944)),
+        (25.0, 100.0, 781.275, Some(10.417)),
+        (100.0, 100.0, 1539.64, None),
+        (80.0, 80.0, 1494.79, None),
+        (60.0, 60.0, 1617.8, None),
+    ];
+
+    for (idx, &(ts, tt, dh, mcp)) in expected_streams.iter().enumerate() {
+        let s = &project.streams[idx];
+        assert!((s.t_supply() - ts).abs() < 1e-3, "stream {} Ts", idx + 1);
+        assert!((s.t_target() - tt).abs() < 1e-3, "stream {} Tt", idx + 1);
+        assert!((s.delta_h() - dh).abs() < 1e-2, "stream {} dH", idx + 1);
+        match (s.mcp(), mcp) {
+            (Some(got), Some(exp)) => {
+                assert!((got - exp).abs() < 1e-3, "stream {} mcp: got {got}, exp {exp}", idx + 1);
+            }
+            (None, None) => {}
+            (got, exp) => panic!("stream {} mcp mismatch: got {got:?}, exp {exp:?}", idx + 1),
+        }
+    }
+
+    // Pinch verified against HINT 2.2 screenshot (60. | 41.5) & analytical balance:
+    let pinch = analyze_pinch(&project.streams, project.dt_min);
+    assert!((pinch.t_pinch_hot().unwrap() - 60.0).abs() < 1e-6);
+    assert!((pinch.t_pinch_cold().unwrap() - 41.5).abs() < 1e-6);
+    assert!((pinch.q_hot_min - 1811.263).abs() < 0.01);
+    assert!((pinch.q_cold_min - 1810.266).abs() < 0.01);
+
+    // Area Target (process-only) & Feasibility & Cost Targeting sanity check:
+    let proc_area = compute_area_target(&project.streams, &pinch, None, None);
+    let feas = analyze_feasibility(&project.streams, &pinch);
+
+    let cost_model = CostModel {
+        exchanger_cost: project.default_cost_1,
+        hot_utility: Some(UtilitySpec {
+            t_supply: 140.0,
+            t_target: 140.0,
+            h: 2.0,
+            unit_cost: 80.0,
+        }),
+        cold_utility: Some(UtilitySpec {
+            t_supply: 15.0,
+            t_target: 25.0,
+            h: 2.0,
+            unit_cost: 15.0,
+        }),
+        ..CostModel::default()
+    };
+    let summary = evaluate_targets(&project.streams, project.dt_min, &cost_model);
+    let opt = optimize_dt_min(&project.streams, 5.0, 35.0, &cost_model);
+
+    println!("=== 1.int Targeting Summary (dTmin={}) ===", project.dt_min);
+    println!(
+        "  Process Area Target: {:.2} m2 | Balanced Area Target: {:.2} m2",
+        proc_area.total_area, summary.area_min
+    );
+    println!(
+        "  Units: N_above={}, N_below={}, N_MER={}, N_overall={}",
+        summary.units.n_min_above,
+        summary.units.n_min_below,
+        summary.units.n_min_mer,
+        summary.units.n_min_overall
+    );
+    println!(
+        "  Feasibility Above: N_H={} vs N_C={} (ok={}) | Below: N_H={} vs N_C={} (ok={})",
+        feas.above.hot_streams_at_pinch.len(),
+        feas.above.cold_streams_at_pinch.len(),
+        feas.above.count_criterion_met,
+        feas.below.hot_streams_at_pinch.len(),
+        feas.below.cold_streams_at_pinch.len(),
+        feas.below.count_criterion_met
+    );
+    println!(
+        "  Optimum dTmin (sample utility costs): {:.2} K -> TAC={:.0} $/yr (QH={:.1} kW, A={:.1} m2)",
+        opt.dt_min, opt.total_annual_cost, opt.q_hot_min, opt.area_min
+    );
+
+    assert!(proc_area.total_area > 0.0);
+    assert!(summary.area_min > proc_area.total_area);
+    assert!(opt.total_annual_cost <= summary.total_annual_cost + 1e-4);
+}
 
 #[test]
 fn parses_all_workspace_sample_int_files_and_verifies_energy_balance() {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let workspace_root = manifest_dir.parent().unwrap().parent().unwrap();
-
-    let mut int_files: Vec<PathBuf> = std::fs::read_dir(workspace_root)
+    let root = workspace_root();
+    let mut int_files: Vec<PathBuf> = std::fs::read_dir(&root)
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("int"))
         .collect();
     int_files.sort();
 
-    // Skip cleanly in CI/public repos where private .int samples are excluded.
     if int_files.is_empty() {
         return;
     }
@@ -29,16 +136,6 @@ fn parses_all_workspace_sample_int_files_and_verifies_energy_balance() {
         let pinch = analyze_pinch(&project.streams, project.dt_min);
         let net_streams: f64 = project.streams.iter().map(|s| s.delta_h()).sum();
         let energy_err = ((pinch.q_hot_min - pinch.q_cold_min) - net_streams).abs();
-
-        println!(
-            "{} | streams={} | dTmin={} | QHmin={:.2} kW | QCmin={:.2} kW | T*pinch={:?}",
-            path.file_name().unwrap().to_string_lossy(),
-            project.streams.len(),
-            project.dt_min,
-            pinch.q_hot_min,
-            pinch.q_cold_min,
-            pinch.pinch_temperatures_shifted
-        );
 
         assert!(
             energy_err < 1e-4,
