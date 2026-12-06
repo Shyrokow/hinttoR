@@ -20,17 +20,31 @@ $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";"
 
 ---
 
-## 3. Сборка, тесты и линтер Rust (`hint-core`)
+## 3. Сборка, тесты, линтер и запуск Tauri v2
 
+### Запуск десктопного приложения (dev-режим с hot-reload)
+В обычном терминале Windows (из корня проекта):
+```cmd
+cd /d C:\Users\Stefan\Desktop\Projects\hinttoR
+.\ui\node_modules\.bin\tauri.cmd dev
+```
+
+### Проверка фронтенда (`ui/`)
+```powershell
+pnpm --dir ui typecheck
+pnpm --dir ui build
+```
+
+### Проверка Rust (`hint-core` + `src-tauri`)
 В обычном терминале Windows:
 ```powershell
-cargo test -- --nocapture
-cargo clippy --tests -- -D warnings
+cargo test --workspace -- --nocapture
+cargo clippy --workspace --tests -- -D warnings
 ```
 
 В песочнице / среде, где `rustc` не видит MSVC через COM-поиск, запускать с подключением `vcvars64.bat`:
 ```cmd
-cmd /c "call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && "%USERPROFILE%\.cargo\bin\cargo.exe" test -- --nocapture && "%USERPROFILE%\.cargo\bin\cargo.exe" clippy --tests -- -D warnings"
+cmd /c "call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && "%USERPROFILE%\.cargo\bin\cargo.exe" test --offline --workspace && "%USERPROFILE%\.cargo\bin\cargo.exe" clippy --offline --workspace --tests -- -D warnings"
 ```
 
 ---
