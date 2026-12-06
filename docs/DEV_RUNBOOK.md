@@ -1,0 +1,43 @@
+# Dev Runbook — `hinttoR`
+
+Краткая шпаргалка для быстрого старта локального окружения (после перезапуска ПК, нового чата или `/compact`).
+
+---
+
+## 1. Обновление `PATH` в новой PowerShell-сессии (Windows)
+Если `rustc`, `cargo`, `node`, `git` или `java` не находятся в новой сессии:
+```powershell
+$env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+```
+
+## 2. Установленные инструменты (проверено)
+* **Rust:** `rustc 1.100.1` / `cargo 1.100.1` (`%USERPROFILE%\.cargo\bin`)
+* **MSVC Build Tools 2022:** `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools` (компонент `VCTools`, линковщик `link.exe`)
+* **OpenJDK 21:** Eclipse Temurin 21 (для Ghidra)
+* **Node.js:** `v26.14.0`
+* **Python:** `3.12.10`
+* **Git:** `2.56.1` + **GitHub CLI (`gh`)** (аккаунт `Shyrokow`)
+
+---
+
+## 3. Сборка, тесты и линтер Rust (`hint-core`)
+
+В обычном терминале Windows:
+```powershell
+cargo test -- --nocapture
+cargo clippy --tests -- -D warnings
+```
+
+В песочнице / среде, где `rustc` не видит MSVC через COM-поиск, запускать с подключением `vcvars64.bat`:
+```cmd
+cmd /c "call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && "%USERPROFILE%\.cargo\bin\cargo.exe" test -- --nocapture && "%USERPROFILE%\.cargo\bin\cargo.exe" clippy --tests -- -D warnings"
+```
+
+---
+
+## 4. Важные правила проекта
+* **Секреты и приватные файлы:** `.env`, API-ключи (Gemini/OpenAI/OpenAlex), оригинальная папка `Hint/` и учебные/рабочие `.int`-файлы исключены в `.gitignore` и **никогда** не попадают в GitHub.
+* **Точность расчётов:** все формулы сверяются через Golden-тесты (на базе оригинального HINT 2.2) и точечный анализ в Ghidra.
+* **Документация:** после каждого значимого этапа обновлять `DEVLOG.md`, `README.md` и соответствующие спецификации в `docs/`.
+* **Ветки и коммиты:** не пушить фичи напрямую в `main`, использовать префиксы веток и Conventional Commits по областям (`core`, `parser`, `ai`, `tauri`, `ui`) — см. [docs/GIT_WORKFLOW.md](GIT_WORKFLOW.md).
+* **Сетевые команды на Windows:** `git push`, `gh`, `winget`, `pnpm install/add` выполнять вне sandbox (`BypassSandbox: true`); внутри обычного терминала пользователя нет локального прокси агентской оболочки.
