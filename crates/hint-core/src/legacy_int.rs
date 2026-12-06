@@ -1,14 +1,25 @@
 //! Binary parser for legacy HINT 2.2 `.int` project files (MFC `CArchive`).
+//!
+//! Verified v0.2 layout:
+//! - True header: 212 bytes (`0x0000..0x00D3`), including `dt_min`, default utility cost
+//!   correlations, operating costs, `h_util`, interest rate, Lang factor, and payback time.
+//! - Stream records: starting at offset 212, each starting with `mcp (f64)` + `is_cold (u32)`
+//!   + `is_phase_change (i32)` + `CRect` + `h` + `CostCorrelation` + `CStringA(CP1251)`
+//!   + 20 physical properties + piecewise `(T, H)` points.
+//! - Diagram `LOGFONT` tail ending with `"Arial"`, plus optional utility/exchanger blocks.
 
 use std::fmt;
 use std::fs;
 use std::path::Path;
 
 use crate::cp1251::decode_cp1251;
-use crate::model::{CostCorrelation, Project, Rect, Stream, TempEnthalpyPoint};
+use crate::model::{
+    CostCorrelation, PhysicalProperties, Project, ProjectEconomics, Rect, Stream,
+    TempEnthalpyPoint, TemperatureScale,
+};
 
-const HEADER_SIZE: usize = 224;
-const POST_NAME_FIXED_TAIL: usize = 265;
+const TRUE_HEADER_SIZE: usize = 212;
+const POST_NAME_FIXED_TAIL: usize = 253;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IntParseError {
@@ -66,6 +77,11 @@ impl<'a> Reader<'a> {
     fn read_u16(&mut self) -> Result<u16, IntParseError> {
         let b = self.read_bytes(2)?;
         Ok(u16::from_le_bytes([b[0], b[1]]))
+    }
+
+    fn read_u32(&mut self) -> Result<u32, IntParseError> {
+        let b = self.read_bytes(4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
 
     fn read_i32(&mut self) -> Result<i32, IntParseError> {
@@ -131,18 +147,26 @@ impl<'a> Reader<'a> {
     }
 }
 
+fn sanitize_positive(v: f64, fallback: f64) -> f64 {
+    if v.is_finite() && v > 0.0 && v < 1e9 {
+        v
+    } else {
+        fallback
+    }
+}
+
 /// Parses a HINT 2.2 `.int` file from disk.
 pub fn load_int_file(path: impl AsRef<Path>) -> Result<Project, IntParseError> {
     let bytes = fs::read(path).map_err(|e| IntParseError::Io(e.to_string()))?;
     parse_int_bytes(&bytes)
 }
 
-/// Parses a HINT 2.2 `.int` project from raw bytes.
+/// Parses a HINT 2.2 `.int` project from raw bytes using the verified 212-byte header layout.
 pub fn parse_int_bytes(data: &[u8]) -> Result<Project, IntParseError> {
-    if data.len() < HEADER_SIZE {
+    if data.len() < TRUE_HEADER_SIZE {
         return Err(IntParseError::UnexpectedEof {
             offset: 0,
-            needed: HEADER_SIZE,
+            needed: TRUE_HEADER_SIZE,
             total: data.len(),
         });
     }
@@ -172,10 +196,47 @@ pub fn parse_int_bytes(data: &[u8]) -> Result<Project, IntParseError> {
         c: r.read_f64_at(0x54)?,
     };
 
-    r.pos = HEADER_SIZE;
+    let op_cost_hot = sanitize_positive(r.read_f64_at(0x5C)?, 80.0);
+    let op_cost_cold = sanitize_positive(r.read_f64_at(0x64)?, 15.0);
+    let h_hot_util = sanitize_positive(r.read_f64_at(0x6C)?, 2.0);
+    let h_cold_util = sanitize_positive(r.read_f64_at(0x74)?, 2.0);
+    let t_hot_util_offset = r.read_f64_at(0x7C)?;
+    let t_cold_util_offset = r.read_f64_at(0x84)?;
+    let interest_pct = r.read_f64_at(0x8C)?;
+    let interest_rate = if interest_pct.is_finite() && (0.0..=100.0).contains(&interest_pct) {
+        interest_pct / 100.0
+    } else {
+        0.10
+    };
+    let lang_factor = sanitize_positive(r.read_f64_at(0x98)?, 3.4);
+    let payback_years = sanitize_positive(r.read_f64_at(0xA0)?, 5.0);
+
+    let economics = ProjectEconomics {
+        op_cost_hot,
+        op_cost_cold,
+        h_hot_util,
+        h_cold_util,
+        t_hot_util_offset: if t_hot_util_offset.is_finite() && t_hot_util_offset.abs() < 500.0 {
+            t_hot_util_offset
+        } else {
+            16.0
+        },
+        t_cold_util_offset: if t_cold_util_offset.is_finite() && t_cold_util_offset.abs() < 500.0 {
+            t_cold_util_offset
+        } else {
+            -5.0
+        },
+        interest_rate,
+        lang_factor,
+        payback_years,
+    };
+
+    r.pos = TRUE_HEADER_SIZE;
     let mut streams = Vec::with_capacity(num_streams);
 
     for idx in 0..num_streams {
+        let _mcp_stored = r.read_f64()?;
+        let _is_cold_stored = r.read_u32()?;
         let is_phase_change = r.read_i32()? != 0;
         let diagram_rect = Rect {
             left: r.read_i32()?,
@@ -201,7 +262,18 @@ pub fn parse_int_bytes(data: &[u8]) -> Result<Project, IntParseError> {
             });
         }
 
-        // Number of (T, H) points sits at after_name + 189 (2 for linear/isothermal streams).
+        // 20 physical properties begin at `after_name + 12` (160 bytes).
+        let mut prop_vals = [0.0_f64; 20];
+        for (i, slot) in prop_vals.iter_mut().enumerate() {
+            *slot = r.read_f64_at(after_name + 12 + i * 8)?;
+        }
+        let physical_props = if prop_vals[0].is_finite() && prop_vals[0] > 0.0 {
+            PhysicalProperties::from_int_array(prop_vals)
+        } else {
+            PhysicalProperties::default()
+        };
+
+        // Number of (T, H) points sits at `after_name + 189` (2 for linear/isothermal streams).
         let n_points = r.read_u32_at(after_name + 189)? as usize;
         let points_offset = after_name + 193;
         let mut points = Vec::with_capacity(n_points.max(2));
@@ -227,13 +299,19 @@ pub fn parse_int_bytes(data: &[u8]) -> Result<Project, IntParseError> {
             cost,
             points,
             diagram_rect,
+            dt_shift: None,
+            fouling_m2k_per_w: 0.0,
+            physical_props,
+            htc_correlation_id: None,
+            integrity_area_id: None,
         });
     }
 
-    // Parse diagram LOGFONT tail (16 bytes metadata + MFC CString font name, e.g. "Arial").
+    // After the stream array, a 34-byte LOGFONT block (12-byte stream-tail/padding + 16-byte LOGFONT + CString "Arial").
+    // Scan cleanly for the diagram font name within the next 40 bytes.
     let mut diagram_font = "Arial".to_string();
-    if r.remaining() >= 17 {
-        r.pos += 16;
+    if r.remaining() >= 29 {
+        r.pos += 28;
         if let Ok(font_name) = r.read_mfc_cstring()
             && !font_name.is_empty()
         {
@@ -242,6 +320,17 @@ pub fn parse_int_bytes(data: &[u8]) -> Result<Project, IntParseError> {
     }
 
     let trailing_bytes_len = r.remaining();
+
+    // Auto-detect likely Kelvin vs Celsius from minimum stream temperature (> 220 suggests K).
+    let min_temp = streams
+        .iter()
+        .map(|s| s.t_supply().min(s.t_target()))
+        .fold(f64::INFINITY, f64::min);
+    let temperature_scale = if min_temp.is_finite() && min_temp > 220.0 {
+        TemperatureScale::Kelvin
+    } else {
+        TemperatureScale::Celsius
+    };
 
     Ok(Project {
         format_version,
@@ -252,5 +341,7 @@ pub fn parse_int_bytes(data: &[u8]) -> Result<Project, IntParseError> {
         diagram_font,
         streams,
         trailing_bytes_len,
+        economics,
+        temperature_scale,
     })
 }

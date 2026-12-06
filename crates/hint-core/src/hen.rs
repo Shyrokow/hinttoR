@@ -1377,6 +1377,143 @@ fn subtract_intervals(base_lo: f64, base_hi: f64, covered: &[(f64, f64)]) -> Vec
     rem
 }
 
+/// One point on an individual heat exchanger's `T-Q` enthalpy profile
+/// (HINT Dialog 273 `Enthalpy Profiles` & Kemper 2009 slides).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ExchangerProfilePoint {
+    pub q_kw: f64,
+    pub t_hot: f64,
+    pub t_cold: f64,
+    pub dt: f64,
+}
+
+/// One heat exchanger overlaid as a segment on the Driving Force Plot (`Smith 2000, § 6.5.2`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DfpExchangerSegment {
+    pub exchanger_id: usize,
+    pub name: String,
+    pub kind: ExchangerKind,
+    pub duty: f64,
+    pub t_cold_1: f64,
+    pub dt_1: f64,
+    pub t_cold_2: f64,
+    pub dt_2: f64,
+}
+
+impl HeatExchangerNetwork {
+    /// Builds the `T-Q` temperature-enthalpy profile along a single heat exchanger
+    /// (ordered from cold end `q = 0` to hot end `q = Q`), handling piecewise non-linear streams.
+    pub fn exchanger_tq_profile(
+        &self,
+        exchanger_id: usize,
+        steps: usize,
+    ) -> Vec<ExchangerProfilePoint> {
+        let Some(hx) = self.exchangers.iter().find(|e| e.id == exchanger_id) else {
+            return Vec::new();
+        };
+        let n = steps.max(2);
+        let hot_stream = match hx.hot {
+            ExchangerSide::ProcessStream { stream_id, .. } => {
+                self.streams.iter().find(|s| s.id == stream_id)
+            }
+            ExchangerSide::Utility { .. } => None,
+        };
+        let cold_stream = match hx.cold {
+            ExchangerSide::ProcessStream { stream_id, .. } => {
+                self.streams.iter().find(|s| s.id == stream_id)
+            }
+            ExchangerSide::Utility { .. } => None,
+        };
+
+        // Check whether streams are piecewise non-linear (> 2 points)
+        let hot_nl = hot_stream.filter(|s| s.points.len() > 2);
+        let cold_nl = cold_stream.filter(|s| s.points.len() > 2);
+
+        let mut pts = Vec::with_capacity(n + 1);
+        for i in 0..=n {
+            let f = i as f64 / n as f64;
+            let q = f * hx.duty;
+
+            let t_hot = if let Some(hs) = hot_nl {
+                let h_out = hs.enthalpy_at_temp(hx.t_hot_out);
+                let h_in = hs.enthalpy_at_temp(hx.t_hot_in);
+                hs.temp_at_enthalpy(h_out + f * (h_in - h_out))
+            } else {
+                hx.t_hot_out + f * (hx.t_hot_in - hx.t_hot_out)
+            };
+
+            let t_cold = if let Some(cs) = cold_nl {
+                let h_in = cs.enthalpy_at_temp(hx.t_cold_in);
+                let h_out = cs.enthalpy_at_temp(hx.t_cold_out);
+                cs.temp_at_enthalpy(h_in + f * (h_out - h_in))
+            } else {
+                hx.t_cold_in + f * (hx.t_cold_out - hx.t_cold_in)
+            };
+
+            pts.push(ExchangerProfilePoint {
+                q_kw: q,
+                t_hot,
+                t_cold,
+                dt: t_hot - t_cold,
+            });
+        }
+        pts
+    }
+
+    /// Returns all placed exchangers projected as line segments onto the Driving Force Plot (`ΔT` vs `T_cold`).
+    pub fn dfp_exchanger_segments(&self) -> Vec<DfpExchangerSegment> {
+        self.exchangers
+            .iter()
+            .map(|hx| DfpExchangerSegment {
+                exchanger_id: hx.id,
+                name: hx.name.clone(),
+                kind: hx.kind(),
+                duty: hx.duty,
+                t_cold_1: hx.t_cold_in,
+                dt_1: hx.t_hot_out - hx.t_cold_in,
+                t_cold_2: hx.t_cold_out,
+                dt_2: hx.t_hot_in - hx.t_cold_out,
+            })
+            .collect()
+    }
+
+    /// Checks whether any recuperative heat exchanger connects streams in different Integrity Areas
+    /// (mirrors HINT 2.2 `Errors` warning #4).
+    pub fn check_integrity_area_warnings(
+        &self,
+        areas: &[crate::model::IntegrityArea],
+    ) -> Vec<HenIssue> {
+        if areas.is_empty() {
+            return Vec::new();
+        }
+        let area_of = |stream_id: usize| -> Option<&crate::model::IntegrityArea> {
+            areas.iter().find(|a| a.stream_ids.contains(&stream_id))
+        };
+        let mut warnings = Vec::new();
+        for hx in &self.exchangers {
+            if let (
+                ExchangerSide::ProcessStream { stream_id: h_id, .. },
+                ExchangerSide::ProcessStream { stream_id: c_id, .. },
+            ) = (hx.hot, hx.cold)
+                && let (Some(ah), Some(ac)) = (area_of(h_id), area_of(c_id))
+                && ah.id != ac.id
+            {
+                warnings.push(HenIssue {
+                    severity: IssueSeverity::Warning,
+                    exchanger_id: Some(hx.id),
+                    stream_id: None,
+                    code: "CROSS_INTEGRITY_AREA".to_string(),
+                    message: format!(
+                        "ТО #{} ({}) соединяет потоки из разных зон целостности: «{}» и «{}»",
+                        hx.id, hx.name, ah.name, ac.name
+                    ),
+                });
+            }
+        }
+        warnings
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -818,6 +818,117 @@ pub fn analyze_shift_cost(
     out
 }
 
+/// One directed disturbance transmission path from a source stream to an affected downstream stream
+/// through recuperative heat exchangers (HINT Dialog 195 `Disturbances transmission paths`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisturbancePath {
+    pub from_stream_id: usize,
+    pub to_stream_id: usize,
+    /// Sequence of heat exchanger IDs propagating the temperature/flow disturbance.
+    pub exchanger_ids: Vec<usize>,
+}
+
+/// Complete Disturbances Transmission Matrix across all process streams in the HEN.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisturbancesMatrix {
+    pub stream_ids: Vec<usize>,
+    pub stream_labels: Vec<String>,
+    /// `matrix[i][j] == true` means a disturbance on `stream_ids[i]` can propagate to `stream_ids[j]`.
+    pub matrix: Vec<Vec<bool>>,
+    /// Shortest propagation paths for every reachable distinct pair `(i, j)`.
+    pub paths: Vec<DisturbancePath>,
+    pub reachable_pairs_count: usize,
+}
+
+/// Builds the Disturbances Transmission Matrix (`Loops & Paths -> Disturbances`, HINT Dialog 195).
+///
+/// A disturbance on stream A propagates to stream B across a recuperative heat exchanger `E`
+/// connecting A and B (and onward along the flow direction of B to downstream exchangers on B).
+pub fn build_disturbances_matrix(hen: &HeatExchangerNetwork) -> DisturbancesMatrix {
+    let stream_ids: Vec<usize> = hen.streams.iter().map(|s| s.id).collect();
+    let stream_labels: Vec<String> = hen
+        .streams
+        .iter()
+        .map(|s| {
+            if s.name.is_empty() {
+                format!("S{}", s.id)
+            } else {
+                format!("S{}: {}", s.id, s.name)
+            }
+        })
+        .collect();
+    let n = stream_ids.len();
+    let id_to_idx: HashMap<usize, usize> = stream_ids
+        .iter()
+        .enumerate()
+        .map(|(i, &sid)| (sid, i))
+        .collect();
+
+    // Build adjacency list of recuperative connections between process streams
+    let mut adj: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
+    for hx in &hen.exchangers {
+        if let (
+            ExchangerSide::ProcessStream { stream_id: h_id, .. },
+            ExchangerSide::ProcessStream { stream_id: c_id, .. },
+        ) = (hx.hot, hx.cold)
+            && let (Some(&hi), Some(&ci)) = (id_to_idx.get(&h_id), id_to_idx.get(&c_id))
+        {
+            adj[hi].push((ci, hx.id));
+            adj[ci].push((hi, hx.id));
+        }
+    }
+
+    let mut matrix = vec![vec![false; n]; n];
+    let mut paths = Vec::new();
+    let mut reachable_pairs_count = 0usize;
+
+    for src in 0..n {
+        // BFS from `src` to find shortest disturbance propagation paths to all reachable streams
+        let mut visited = vec![false; n];
+        let mut parent: Vec<Option<(usize, usize)>> = vec![None; n];
+        let mut queue = std::collections::VecDeque::new();
+        visited[src] = true;
+        queue.push_back(src);
+
+        while let Some(u) = queue.pop_front() {
+            for &(v, hx_id) in &adj[u] {
+                if !visited[v] {
+                    visited[v] = true;
+                    parent[v] = Some((u, hx_id));
+                    queue.push_back(v);
+                }
+            }
+        }
+
+        for dst in 0..n {
+            if src != dst && visited[dst] {
+                matrix[src][dst] = true;
+                reachable_pairs_count += 1;
+                let mut rev_hxs = Vec::new();
+                let mut cur = dst;
+                while let Some((p, hx_id)) = parent[cur] {
+                    rev_hxs.push(hx_id);
+                    cur = p;
+                }
+                rev_hxs.reverse();
+                paths.push(DisturbancePath {
+                    from_stream_id: stream_ids[src],
+                    to_stream_id: stream_ids[dst],
+                    exchanger_ids: rev_hxs,
+                });
+            }
+        }
+    }
+
+    DisturbancesMatrix {
+        stream_ids,
+        stream_labels,
+        matrix,
+        paths,
+        reachable_pairs_count,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
