@@ -1,0 +1,34 @@
+# Rust / Cargo
+/target/
+**/target/
+Cargo.lock
+
+# Node / Frontend / Tauri
+node_modules/
+ui/dist/
+ui/.vite/
+src-tauri/target/
+src-tauri/gen/
+
+# Environment & secrets (API keys)
+.env
+.env.local
+*.key
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Legacy binaries & private sample projects (keep out of public Git repo)
+Hint/
+*.int
+*.isu
+
+# Ghidra project files
+*.gpr
+*.rep/
+
+# Tool caches / licenses
+.licenses/
