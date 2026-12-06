@@ -1,0 +1,1108 @@
+import React, { useMemo, useRef, useState } from "react";
+import {
+  Check,
+  Download,
+  GitFork,
+  Layers,
+  Link2,
+  MousePointer,
+  Scissors,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { saveExportedText } from "../../api/tauriBridge";
+import {
+  streamDh,
+  streamKind,
+  streamMcp,
+  streamTs,
+  streamTt,
+  type ExchangerSide,
+  type ExchangerSpec,
+  type HeatLoadLoop,
+  type HeatLoadPath,
+  type PlaceExchangerRequest,
+  type PlacementMode,
+  type ShiftStep,
+  type Stream,
+  type WorkspaceAnalysis,
+} from "../../types/hint";
+
+export type SelectedEntity =
+  | { kind: "none" }
+  | { kind: "stream"; id: number }
+  | { kind: "utility"; id: number }
+  | { kind: "exchanger"; id: number };
+
+export type GridToolMode = "select" | "connect" | "split";
+
+interface GridDiagramCanvasProps {
+  analysis: WorkspaceAnalysis;
+  selected: SelectedEntity;
+  onSelect: (entity: SelectedEntity) => void;
+  toolMode: GridToolMode;
+  onToolModeChange: (m: GridToolMode) => void;
+  showUtilities: boolean;
+  onToggleUtilities: () => void;
+  highlightedLoop: HeatLoadLoop | null;
+  highlightedPath: HeatLoadPath | null;
+  onClearHighlight: () => void;
+  onPlaceExchanger: (req: PlaceExchangerRequest) => Promise<void>;
+  onSetSplit: (streamId: number, fractions: number[]) => Promise<void>;
+  onApplyShift: (steps: ShiftStep[], deltaQ: number) => Promise<void>;
+}
+
+interface PendingMatch {
+  hot: ExchangerSide;
+  hotLabel: string;
+  cold: ExchangerSide;
+  coldLabel: string;
+}
+
+function sideKey(side: ExchangerSide): string {
+  if ("ProcessStream" in side) {
+    return `S:${side.ProcessStream.stream_id}:${side.ProcessStream.branch ?? "all"}`;
+  }
+  return `U:${side.Utility.utility_id}`;
+}
+
+export const GridDiagramCanvas: React.FC<GridDiagramCanvasProps> = ({
+  analysis,
+  selected,
+  onSelect,
+  toolMode,
+  onToolModeChange,
+  showUtilities,
+  onToggleUtilities,
+  highlightedLoop,
+  highlightedPath,
+  onClearHighlight,
+  onPlaceExchanger,
+  onSetSplit,
+  onApplyShift,
+}) => {
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [tempScaled, setTempScaled] = useState(false);
+
+  // Direct click-to-connect state
+  const [connectFirst, setConnectFirst] = useState<{
+    role: "hot" | "cold";
+    side: ExchangerSide;
+    label: string;
+  } | null>(null);
+  const [pendingMatch, setPendingMatch] = useState<PendingMatch | null>(null);
+  const [placeMode, setPlaceMode] = useState<PlacementMode>("AbovePinch");
+  const [specKind, setSpecKind] = useState<"TickOff" | "Duty" | "HotOut" | "ColdOut">("TickOff");
+  const [specVal, setSpecVal] = useState("100");
+  const [hxShells, setHxShells] = useState(1);
+  const [placeError, setPlaceError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Split popover
+  const [splitTargetId, setSplitTargetId] = useState<number | null>(null);
+  const [splitPct, setSplitPct] = useState(50);
+
+  // Inline loop/path shift state
+  const activeSteps: ShiftStep[] | null = highlightedLoop?.steps ?? highlightedPath?.steps ?? null;
+  const maxPos = highlightedLoop?.max_shift_positive ?? highlightedPath?.max_shift_positive ?? 100;
+  const maxNeg = highlightedLoop?.max_shift_negative ?? highlightedPath?.max_shift_negative ?? 100;
+  const [shiftQ, setShiftQ] = useState(10);
+
+  const { document: doc, pinch, hen_eval, feasibility, utility_placement } = analysis;
+  const uT = doc.project.temperature_scale === "Kelvin" ? "K" : "°C";
+  const tpHot = pinch.pinch_temperatures_shifted[0] !== undefined
+    ? pinch.pinch_temperatures_shifted[0] + pinch.dt_min / 2
+    : null;
+  const tpCold = pinch.pinch_temperatures_shifted[0] !== undefined
+    ? pinch.pinch_temperatures_shifted[0] - pinch.dt_min / 2
+    : null;
+
+  const hotStreams = useMemo(
+    () => doc.project.streams.filter((s) => streamKind(s) === "Hot"),
+    [doc.project.streams]
+  );
+  const coldStreams = useMemo(
+    () => doc.project.streams.filter((s) => streamKind(s) === "Cold"),
+    [doc.project.streams]
+  );
+  const hotUtilities = useMemo(
+    () => doc.utilities.filter((u) => u.kind === "Hot"),
+    [doc.utilities]
+  );
+  const coldUtilities = useMemo(
+    () => doc.utilities.filter((u) => u.kind === "Cold"),
+    [doc.utilities]
+  );
+
+  // Layout geometry constants
+  const W = 1040;
+  const X_LEFT = 150;
+  const X_RIGHT = 890;
+  const X_PINCH = 520;
+  const ROW_STEP = 54;
+  const BRANCH_GAP = 22;
+
+  // Map every stream (and its split branches) and utility to exact Y coordinates
+  const layout = useMemo(() => {
+    const yMap = new Map<string, number>();
+    const streamRows: { stream: Stream; y: number; branchYs: number[] }[] = [];
+    const utilRows: { id: number; name: string; kind: "Hot" | "Cold"; y: number; tStr: string }[] = [];
+
+    let curY = 56;
+    if (showUtilities && hotUtilities.length > 0) {
+      for (const u of hotUtilities) {
+        yMap.set(`U:${u.id}`, curY);
+        utilRows.push({
+          id: u.id,
+          name: u.name,
+          kind: "Hot",
+          y: curY,
+          tStr: u.t_supply === u.t_target ? `${u.t_supply.toFixed(0)}${uT}` : `${u.t_supply.toFixed(0)}→${u.t_target.toFixed(0)}${uT}`,
+        });
+        curY += 36;
+      }
+      curY += 12;
+    }
+
+    for (const s of hotStreams) {
+      const sp = doc.splits.find((x) => x.stream_id === s.id);
+      if (sp && sp.fractions.length >= 2) {
+        const bYs = sp.fractions.map((_, bi) => curY + bi * BRANCH_GAP);
+        const midY = (bYs[0] + bYs[bYs.length - 1]) / 2;
+        yMap.set(`S:${s.id}:all`, midY);
+        bYs.forEach((by, bi) => yMap.set(`S:${s.id}:${bi}`, by));
+        streamRows.push({ stream: s, y: midY, branchYs: bYs });
+        curY = bYs[bYs.length - 1] + ROW_STEP;
+      } else {
+        yMap.set(`S:${s.id}:all`, curY);
+        streamRows.push({ stream: s, y: curY, branchYs: [] });
+        curY += ROW_STEP;
+      }
+    }
+
+    const dividerY = curY - 12;
+    curY += 26;
+
+    for (const s of coldStreams) {
+      const sp = doc.splits.find((x) => x.stream_id === s.id);
+      if (sp && sp.fractions.length >= 2) {
+        const bYs = sp.fractions.map((_, bi) => curY + bi * BRANCH_GAP);
+        const midY = (bYs[0] + bYs[bYs.length - 1]) / 2;
+        yMap.set(`S:${s.id}:all`, midY);
+        bYs.forEach((by, bi) => yMap.set(`S:${s.id}:${bi}`, by));
+        streamRows.push({ stream: s, y: midY, branchYs: bYs });
+        curY = bYs[bYs.length - 1] + ROW_STEP;
+      } else {
+        yMap.set(`S:${s.id}:all`, curY);
+        streamRows.push({ stream: s, y: curY, branchYs: [] });
+        curY += ROW_STEP;
+      }
+    }
+
+    if (showUtilities && coldUtilities.length > 0) {
+      curY += 10;
+      for (const u of coldUtilities) {
+        yMap.set(`U:${u.id}`, curY);
+        utilRows.push({
+          id: u.id,
+          name: u.name,
+          kind: "Cold",
+          y: curY,
+          tStr: u.t_supply === u.t_target ? `${u.t_supply.toFixed(0)}${uT}` : `${u.t_supply.toFixed(0)}→${u.t_target.toFixed(0)}${uT}`,
+        });
+        curY += 36;
+      }
+    }
+
+    // Global shifted T bounds for temperature-proportional X mapping
+    let tMin = Infinity;
+    let tMax = -Infinity;
+    for (const s of doc.project.streams) {
+      tMin = Math.min(tMin, streamTs(s), streamTt(s));
+      tMax = Math.max(tMax, streamTs(s), streamTt(s));
+    }
+    if (!Number.isFinite(tMin) || Math.abs(tMax - tMin) < 1e-6) {
+      tMin = 0;
+      tMax = 200;
+    }
+
+    return { yMap, streamRows, utilRows, dividerY, totalH: Math.max(360, curY + 26), tMin, tMax };
+  }, [hotStreams, coldStreams, hotUtilities, coldUtilities, doc.splits, doc.project.streams, showUtilities, uT]);
+
+  // Map a temperature T on a Hot or Cold stream to X coordinate (higher T on LEFT, lower T on RIGHT)
+  const tempToX = (t: number, kind: "Hot" | "Cold"): number => {
+    if (tempScaled || tpHot === null || tpCold === null) {
+      const frac = (layout.tMax - t) / Math.max(1e-6, layout.tMax - layout.tMin);
+      return X_LEFT + Math.max(0, Math.min(1, frac)) * (X_RIGHT - X_LEFT);
+    }
+    const tp = kind === "Hot" ? tpHot : tpCold;
+    if (t >= tp) {
+      const span = Math.max(1, layout.tMax - tp);
+      const frac = Math.min(1, (t - tp) / span);
+      return X_PINCH - frac * (X_PINCH - X_LEFT);
+    }
+    const span = Math.max(1, tp - layout.tMin);
+    const frac = Math.min(1, (tp - t) / span);
+    return X_PINCH + frac * (X_RIGHT - X_PINCH);
+  };
+
+  // Compute non-overlapping X coordinates for all placed heat exchangers
+  const exchangerCoords = useMemo(() => {
+    const raw = doc.exchangers.map((hx, idx) => {
+      const res = hen_eval.exchangers.find((r) => r.exchanger_id === hx.id);
+      const midT = 0.5 * (hx.t_hot_in + hx.t_hot_out);
+      let xBase = tempToX(midT, "Hot");
+      // Keep heaters neatly left of pinch & coolers right of pinch unless cross-pinch
+      if (hx.hot && "Utility" in hx.hot) {
+        xBase = Math.min(X_PINCH - 42, tempToX(0.5 * (hx.t_cold_in + hx.t_cold_out), "Cold"));
+      } else if (hx.cold && "Utility" in hx.cold) {
+        xBase = Math.max(X_PINCH + 42, tempToX(midT, "Hot"));
+      }
+      return { hx, res, x: Math.max(X_LEFT + 28, Math.min(X_RIGHT - 28, xBase)), idx };
+    });
+
+    // Simple horizontal de-overlap pass (minimum 54px separation between exchangers)
+    raw.sort((a, b) => a.x - b.x);
+    for (let i = 1; i < raw.length; i++) {
+      if (raw[i].x - raw[i - 1].x < 54) {
+        raw[i].x = Math.min(X_RIGHT - 24, raw[i - 1].x + 54);
+      }
+    }
+    return raw;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc.exchangers, hen_eval.exchangers, tempScaled, tpHot, tpCold, layout]);
+
+  // Feasibility hint when user has picked one side in Connect mode
+  const getFeasibilityBadge = (streamId: number): "ok" | "warn" | null => {
+    if (!connectFirst || !("ProcessStream" in connectFirst.side)) return null;
+    const firstId = connectFirst.side.ProcessStream.stream_id;
+    const allMatches = [...feasibility.above.matches, ...feasibility.below.matches];
+    const m =
+      connectFirst.role === "hot"
+        ? allMatches.find((x) => x.hot_stream_id === firstId && x.cold_stream_id === streamId)
+        : allMatches.find((x) => x.cold_stream_id === firstId && x.hot_stream_id === streamId);
+    if (!m) return null;
+    return m.feasible ? "ok" : "warn";
+  };
+
+  const handleSideClick = (
+    e: React.MouseEvent,
+    role: "hot" | "cold",
+    side: ExchangerSide,
+    label: string
+  ) => {
+    e.stopPropagation();
+    const isConnect = toolMode === "connect" || e.ctrlKey;
+
+    if (toolMode === "split" && "ProcessStream" in side) {
+      const sid = side.ProcessStream.stream_id;
+      const existing = doc.splits.find((sp) => sp.stream_id === sid);
+      setSplitPct(existing ? Math.round(existing.fractions[0] * 100) : 50);
+      setSplitTargetId(sid);
+      return;
+    }
+
+    if (!isConnect) {
+      if ("ProcessStream" in side) {
+        onSelect({ kind: "stream", id: side.ProcessStream.stream_id });
+      } else {
+        onSelect({ kind: "utility", id: side.Utility.utility_id });
+      }
+      return;
+    }
+
+    if (!connectFirst) {
+      setConnectFirst({ role, side, label });
+      return;
+    }
+    if (connectFirst.role === role) {
+      // Switch first selection to clicked stream of same polarity
+      setConnectFirst({ role, side, label });
+      return;
+    }
+
+    const hot = role === "hot" ? side : connectFirst.side;
+    const hotLabel = role === "hot" ? label : connectFirst.label;
+    const cold = role === "cold" ? side : connectFirst.side;
+    const coldLabel = role === "cold" ? label : connectFirst.label;
+    setConnectFirst(null);
+    setPlaceError(null);
+    // Smart default placement mode
+    if ("Utility" in hot) setPlaceMode("AbovePinch");
+    else if ("Utility" in cold) setPlaceMode("BelowPinch");
+    else setPlaceMode("AbovePinch");
+    setSpecKind("TickOff");
+    setPendingMatch({ hot, hotLabel, cold, coldLabel });
+  };
+
+  const confirmPlaceExchanger = async () => {
+    if (!pendingMatch) return;
+    setBusy(true);
+    setPlaceError(null);
+    try {
+      const spec: ExchangerSpec =
+        specKind === "TickOff"
+          ? "TickOff"
+          : specKind === "Duty"
+          ? { Duty: Math.max(0.01, Number(specVal) || 100) }
+          : specKind === "HotOut"
+          ? { HotOutletTemp: Number(specVal) || 80 }
+          : { ColdOutletTemp: Number(specVal) || 120 };
+
+      const nextNum = doc.exchangers.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+      const prefix =
+        "Utility" in pendingMatch.hot ? "H" : "Utility" in pendingMatch.cold ? "C" : "E";
+      await onPlaceExchanger({
+        name: `${prefix}${nextNum}`,
+        mode: placeMode,
+        hot: pendingMatch.hot,
+        cold: pendingMatch.cold,
+        t_hot_anchor: null,
+        t_cold_anchor: null,
+        spec,
+        shells: hxShells,
+      });
+      setPendingMatch(null);
+    } catch (err) {
+      setPlaceError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExportSvg = async () => {
+    if (!svgRef.current) return;
+    const clone = svgRef.current.cloneNode(true) as SVGSVGElement;
+    clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    const serialized = new XMLSerializer().serializeToString(clone);
+    await saveExportedText("grid_diagram.svg", "Векторная графика SVG", "svg", serialized);
+  };
+
+  // Highlight lookup for loops/paths
+  const stepSignMap = useMemo(() => {
+    const m = new Map<number, number>();
+    activeSteps?.forEach((st) => m.set(st.exchanger_id, st.sign));
+    return m;
+  }, [activeSteps]);
+
+  return (
+    <div className="flex flex-col h-full w-full overflow-hidden" style={{ background: "var(--bg-paper)" }}>
+      {/* Grid Diagram CAD Sub-Toolbar */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 border-b shrink-0"
+        style={{ background: "var(--bg-panel)", borderColor: "var(--border)" }}
+      >
+        <div className="flex items-center gap-1">
+          <button
+            className={`cad-btn ${toolMode === "select" ? "cad-btn-active" : ""}`}
+            onClick={() => {
+              onToolModeChange("select");
+              setConnectFirst(null);
+            }}
+            title="Режим выбора (Esc)"
+          >
+            <MousePointer size={12} /> Выбор
+          </button>
+          <button
+            className={`cad-btn ${toolMode === "connect" ? "cad-btn-active" : ""}`}
+            onClick={() => {
+              onToolModeChange("connect");
+              setConnectFirst(null);
+            }}
+            title="Соединить горячий и холодный поток (или Ctrl+клик)"
+          >
+            <Link2 size={12} /> +Теплообменник
+          </button>
+          <button
+            className={`cad-btn ${toolMode === "split" ? "cad-btn-active" : ""}`}
+            onClick={() => {
+              onToolModeChange("split");
+              setConnectFirst(null);
+            }}
+            title="Кликните по потоку для расщепления на параллельные ветви"
+          >
+            <GitFork size={12} /> Расщепить
+          </button>
+
+          <span className="mx-1 h-4 w-px" style={{ background: "var(--border)" }} />
+
+          <button
+            className={`cad-btn ${showUtilities ? "cad-btn-active" : ""}`}
+            onClick={onToggleUtilities}
+            title="Показать/скрыть шины утилит на сеточной диаграмме (Shift+M)"
+          >
+            <Layers size={12} /> Утилиты
+          </button>
+          <button
+            className={`cad-btn ${tempScaled ? "cad-btn-active" : ""}`}
+            onClick={() => setTempScaled((v) => !v)}
+            title="Переключить масштаб оси X: Пинч-центрированный vs Температурный"
+          >
+            {tempScaled ? "Масштаб: T" : "Масштаб: Пинч"}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1">
+          {connectFirst && (
+            <span
+              className="px-2 py-0.5 rounded-xs text-[11px] font-semibold border"
+              style={{ background: "var(--pinch-soft)", borderColor: "var(--pinch)", color: "var(--pinch)" }}
+            >
+              Выбран: {connectFirst.label} → кликните{" "}
+              {connectFirst.role === "hot" ? "холодный поток / охл. утилиту" : "горячий поток / гор. утилиту"}
+            </span>
+          )}
+          <button className="cad-btn" onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.1).toFixed(2))))}>
+            <ZoomOut size={12} />
+          </button>
+          <span className="num text-[11px] w-10 text-center">{Math.round(zoom * 100)}%</span>
+          <button className="cad-btn" onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.1).toFixed(2))))}>
+            <ZoomIn size={12} />
+          </button>
+          <button className="cad-btn" onClick={handleExportSvg}>
+            <Download size={12} /> SVG
+          </button>
+        </div>
+      </div>
+
+      {/* Inline Loop/Path Shift Bar when a loop or path is highlighted */}
+      {activeSteps && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b text-[11.5px]"
+          style={{ background: "var(--recovery-soft)", borderColor: "var(--recovery)" }}
+        >
+          <div className="flex items-center gap-2">
+            <Scissors size={13} style={{ color: "var(--recovery)" }} />
+            <span className="font-semibold">
+              {highlightedLoop ? "Выделена петля" : "Выделен утилитный путь"}:{" "}
+              <span className="num">
+                {activeSteps.map((s) => `${s.sign > 0 ? "+" : "−"}E${s.exchanger_id}`).join(" → ")}
+              </span>
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span>Сдвиг ΔQ (кВт):</span>
+            <input
+              type="range"
+              min={-Math.round(maxNeg)}
+              max={Math.round(maxPos)}
+              step={1}
+              value={Math.max(-maxNeg, Math.min(maxPos, shiftQ))}
+              onChange={(e) => setShiftQ(Number(e.target.value))}
+              className="w-32"
+            />
+            <input
+              type="number"
+              className="cad-input w-20 num"
+              value={shiftQ}
+              onChange={(e) => setShiftQ(Number(e.target.value))}
+            />
+            <button
+              className="cad-btn cad-btn-primary"
+              onClick={() => onApplyShift(activeSteps, shiftQ)}
+            >
+              Применить ΔQ
+            </button>
+            {highlightedLoop && (
+              <button
+                className="cad-btn"
+                onClick={() => onApplyShift(activeSteps, highlightedLoop.max_shift_positive)}
+                title={`Обнулить и удалить E${highlightedLoop.breaks_exchanger_positive}`}
+              >
+                Разорвать (+{highlightedLoop.max_shift_positive.toFixed(1)} кВт)
+              </button>
+            )}
+            <button className="cad-btn" onClick={onClearHighlight}>
+              <X size={12} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Scrollable/Zoomable SVG CAD Canvas */}
+      <div className="relative flex-1 overflow-auto p-3" onClick={() => onSelect({ kind: "none" })}>
+        <svg
+          ref={svgRef}
+          width={W * zoom}
+          height={layout.totalH * zoom}
+          viewBox={`0 0 ${W} ${layout.totalH}`}
+          className="block mx-auto"
+          style={{ background: "var(--bg-paper)" }}
+        >
+          <defs>
+            <marker id="arr-hot" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="var(--hot)" />
+            </marker>
+            <marker id="arr-cold" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 10 1.5 L 0 5 L 10 8.5 z" fill="var(--cold)" />
+            </marker>
+          </defs>
+
+          {/* Subtle blueprint background frame */}
+          <rect x={X_LEFT} y={24} width={X_RIGHT - X_LEFT} height={layout.totalH - 36} fill="none" stroke="var(--grid-major)" strokeWidth={1} />
+
+          {/* Pinch vertical line & zone captions */}
+          {tpHot !== null && tpCold !== null && (
+            <g>
+              <text x={(X_LEFT + X_PINCH) / 2} y={16} textAnchor="middle" fontSize={10} fontWeight={700} fill="var(--text-muted)">
+                ВЫШЕ ПИНЧА (ТЕПЛОВОЙ СТОК)
+              </text>
+              <text x={(X_PINCH + X_RIGHT) / 2} y={16} textAnchor="middle" fontSize={10} fontWeight={700} fill="var(--text-muted)">
+                НИЖЕ ПИНЧА (ТЕПЛОВОЙ ИСТОЧНИК)
+              </text>
+              <line
+                x1={X_PINCH}
+                y1={24}
+                x2={X_PINCH}
+                y2={layout.totalH - 12}
+                stroke="var(--pinch)"
+                strokeWidth={1.8}
+                strokeDasharray="6 4"
+              />
+              <rect x={X_PINCH - 68} y={24} width={136} height={19} rx={3} fill="var(--pinch-soft)" stroke="var(--pinch)" strokeWidth={1} />
+              <text x={X_PINCH} y={37} textAnchor="middle" fontSize={10.5} fontWeight={700} fill="var(--pinch)" className="num">
+                {tpHot.toFixed(1)} | {tpCold.toFixed(1)} {uT}
+              </text>
+            </g>
+          )}
+
+          {/* Utility Pinch vertical violet lines */}
+          {utility_placement.utility_pinches.map((up, i) => {
+            const ux = tempToX(up.t_hot_actual, "Hot");
+            return (
+              <g key={`up-${i}`}>
+                <line
+                  x1={ux}
+                  y1={42}
+                  x2={ux}
+                  y2={layout.totalH - 12}
+                  stroke="var(--util-pinch)"
+                  strokeWidth={1.1}
+                  strokeDasharray="4 3"
+                  opacity={0.7}
+                />
+                <text x={ux} y={layout.totalH - 3} textAnchor="middle" fontSize={9} fill="var(--util-pinch)" className="num">
+                  УТП {up.t_hot_actual.toFixed(0)}/{up.t_cold_actual.toFixed(0)}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Separator between Hot and Cold regions */}
+          <line
+            x1={20}
+            y1={layout.dividerY}
+            x2={W - 20}
+            y2={layout.dividerY}
+            stroke="var(--border-subtle)"
+            strokeWidth={1}
+            strokeDasharray="3 3"
+          />
+
+          {/* Utility Rails */}
+          {layout.utilRows.map((ur) => {
+            const isSel = selected.kind === "utility" && selected.id === ur.id;
+            const color = ur.kind === "Hot" ? "var(--hot)" : "var(--cold)";
+            const side: ExchangerSide = { Utility: { utility_id: ur.id } };
+            return (
+              <g
+                key={`util-${ur.id}`}
+                className="cursor-pointer"
+                onClick={(e) => handleSideClick(e, ur.kind === "Hot" ? "hot" : "cold", side, ur.name)}
+              >
+                <rect
+                  x={X_LEFT}
+                  y={ur.y - 10}
+                  width={X_RIGHT - X_LEFT}
+                  height={20}
+                  rx={3}
+                  fill={isSel ? "var(--bg-selected)" : ur.kind === "Hot" ? "var(--hot-soft)" : "var(--cold-soft)"}
+                  stroke={color}
+                  strokeWidth={isSel ? 1.8 : 1}
+                  strokeDasharray="4 2"
+                />
+                <text x={X_LEFT - 8} y={ur.y + 4} textAnchor="end" fontSize={10.5} fontWeight={600} fill={color}>
+                  U{ur.id}: {ur.name.slice(0, 18)}
+                </text>
+                <text x={X_RIGHT + 8} y={ur.y + 4} fontSize={10} fill={color} className="num">
+                  {ur.tStr}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Process Streams (with Split Branches & Integrity Area tint) */}
+          {layout.streamRows.map(({ stream: s, y, branchYs }) => {
+            const kind = streamKind(s);
+            const isHot = kind === "Hot";
+            const color = isHot ? "var(--hot)" : "var(--cold)";
+            const ts = streamTs(s);
+            const tt = streamTt(s);
+            const mcp = streamMcp(s);
+            const stStatus = hen_eval.streams.find((st) => st.stream_id === s.id);
+            const isSel = selected.kind === "stream" && selected.id === s.id;
+            const feasBadge = getFeasibilityBadge(s.id);
+            const sp = doc.splits.find((x) => x.stream_id === s.id);
+
+            // Start/End X on grid
+            const xStart = isHot ? tempToX(ts, "Hot") : tempToX(tt, "Cold");
+            const xEnd = isHot ? tempToX(tt, "Hot") : tempToX(ts, "Cold");
+            const x1 = Math.max(X_LEFT + 6, Math.min(xStart, xEnd));
+            const x2 = Math.min(X_RIGHT - 6, Math.max(xStart, xEnd));
+            const safeX1 = Math.min(x1, x2 - 40);
+            const safeX2 = Math.max(x2, safeX1 + 40);
+
+            const areaObj = doc.integrity_areas.find(
+              (a) => a.stream_ids.includes(s.id) || a.id === s.integrity_area_id
+            );
+
+            return (
+              <g key={`stream-${s.id}`}>
+                {/* Selection / Integrity highlight strip */}
+                {(isSel || areaObj) && (
+                  <rect
+                    x={16}
+                    y={(branchYs.length ? branchYs[0] : y) - 16}
+                    width={W - 32}
+                    height={(branchYs.length ? branchYs[branchYs.length - 1] - branchYs[0] : 0) + 32}
+                    rx={3}
+                    fill={isSel ? "var(--bg-selected)" : `${areaObj?.color}12`}
+                    stroke={isSel ? "var(--accent)" : areaObj?.color}
+                    strokeWidth={isSel ? 1 : 0.6}
+                    pointerEvents="none"
+                  />
+                )}
+
+                {/* Left stream label */}
+                <g
+                  className="cursor-pointer"
+                  onClick={(e) =>
+                    handleSideClick(
+                      e,
+                      isHot ? "hot" : "cold",
+                      { ProcessStream: { stream_id: s.id, branch: null } },
+                      `S${s.id} (${s.name || kind})`
+                    )
+                  }
+                >
+                  <text x={18} y={y - 3} fontSize={11} fontWeight={700} fill={color}>
+                    {isHot ? "H" : "C"}
+                    {s.id}{" "}
+                    <tspan fontWeight={500} fill="var(--text-main)">
+                      {(s.name || (isHot ? "Горячий" : "Холодный")).slice(0, 15)}
+                    </tspan>
+                  </text>
+                  <text x={18} y={y + 11} fontSize={9.5} fill="var(--text-muted)" className="num">
+                    {s.is_phase_change ? "фаз. перех." : `CP=${mcp?.toFixed(2) ?? "—"}`} · {Math.abs(streamDh(s)).toFixed(0)} кВт
+                  </text>
+                </g>
+
+                {/* Main Rail OR Split Parallel Branches */}
+                {branchYs.length >= 2 && sp ? (
+                  <g>
+                    {/* Split entry and mixing exit stubs */}
+                    <line x1={safeX1} y1={y} x2={safeX1 + 26} y2={y} stroke={color} strokeWidth={2.2} />
+                    <line x1={safeX2 - 26} y1={y} x2={safeX2} y2={y} stroke={color} strokeWidth={2.2} />
+                    <circle cx={safeX1 + 26} cy={y} r={3.5} fill={color} />
+                    <circle cx={safeX2 - 26} cy={y} r={3.5} fill="var(--bg-paper)" stroke={color} strokeWidth={1.8} />
+                    {branchYs.map((by, bi) => {
+                      const frac = sp.fractions[bi] ?? 0.5;
+                      const bSide: ExchangerSide = { ProcessStream: { stream_id: s.id, branch: bi } };
+                      return (
+                        <g
+                          key={`br-${bi}`}
+                          className="cursor-pointer"
+                          onClick={(e) =>
+                            handleSideClick(
+                              e,
+                              isHot ? "hot" : "cold",
+                              bSide,
+                              `S${s.id}[ветвь ${bi + 1}: ${(frac * 100).toFixed(0)}%]`
+                            )
+                          }
+                        >
+                          <path
+                            d={`M ${safeX1 + 26} ${y} L ${safeX1 + 42} ${by} L ${safeX2 - 42} ${by} L ${safeX2 - 26} ${y}`}
+                            fill="none"
+                            stroke={color}
+                            strokeWidth={1.8}
+                          />
+                          <line x1={safeX1 + 42} y1={by} x2={safeX2 - 42} y2={by} stroke="transparent" strokeWidth={12} />
+                          <text x={safeX1 + 48} y={by - 3} fontSize={9} fontWeight={600} fill={color} className="num">
+                            в{bi + 1}: {(frac * 100).toFixed(0)}% {mcp ? `(CP=${(mcp * frac).toFixed(2)})` : ""}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </g>
+                ) : (
+                  <g
+                    className="cursor-pointer"
+                    onClick={(e) =>
+                      handleSideClick(
+                        e,
+                        isHot ? "hot" : "cold",
+                        { ProcessStream: { stream_id: s.id, branch: null } },
+                        `S${s.id} (${s.name || kind})`
+                      )
+                    }
+                  >
+                    {/* Wide invisible hit target */}
+                    <line x1={safeX1} y1={y} x2={safeX2} y2={y} stroke="transparent" strokeWidth={16} />
+                    {s.is_phase_change ? (
+                      <>
+                        <line x1={safeX1} y1={y - 2} x2={safeX2} y2={y - 2} stroke={color} strokeWidth={1.6} />
+                        <line x1={safeX1} y1={y + 2} x2={safeX2} y2={y + 2} stroke={color} strokeWidth={1.6} />
+                      </>
+                    ) : (
+                      <line
+                        x1={safeX1}
+                        y1={y}
+                        x2={safeX2}
+                        y2={y}
+                        stroke={color}
+                        strokeWidth={isSel ? 3 : 2.2}
+                        markerEnd={isHot ? "url(#arr-hot)" : undefined}
+                        markerStart={!isHot ? "url(#arr-cold)" : undefined}
+                      />
+                    )}
+                  </g>
+                )}
+
+                {/* Endpoint temperatures */}
+                <text x={safeX1 - 4} y={y - 5} textAnchor="end" fontSize={10} fontWeight={600} fill="var(--text-main)" className="num">
+                  {(isHot ? ts : tt).toFixed(1)}
+                </text>
+                <text x={safeX2 + 4} y={y - 5} textAnchor="start" fontSize={10} fontWeight={600} fill="var(--text-main)" className="num">
+                  {(isHot ? tt : ts).toFixed(1)}
+                </text>
+
+                {/* Feasibility badge during connect mode */}
+                {feasBadge && (
+                  <g>
+                    <rect
+                      x={X_RIGHT + 14}
+                      y={y - 10}
+                      width={58}
+                      height={18}
+                      rx={3}
+                      fill={feasBadge === "ok" ? "var(--recovery-soft)" : "var(--pinch-soft)"}
+                      stroke={feasBadge === "ok" ? "var(--recovery)" : "var(--pinch)"}
+                    />
+                    <text
+                      x={X_RIGHT + 43}
+                      y={y + 3}
+                      textAnchor="middle"
+                      fontSize={9.5}
+                      fontWeight={700}
+                      fill={feasBadge === "ok" ? "var(--recovery)" : "var(--pinch)"}
+                    >
+                      {feasBadge === "ok" ? "✓ CP OK" : "⚠ CP"}
+                    </text>
+                  </g>
+                )}
+
+                {/* Right remaining duty indicator */}
+                {!feasBadge && stStatus && (
+                  <text
+                    x={X_RIGHT + 14}
+                    y={y + 4}
+                    fontSize={10}
+                    className="num"
+                    fill={
+                      stStatus.over_assigned
+                        ? "var(--danger)"
+                        : stStatus.is_complete
+                        ? "var(--recovery)"
+                        : "var(--text-muted)"
+                    }
+                    fontWeight={stStatus.is_complete ? 700 : 500}
+                  >
+                    {stStatus.is_complete
+                      ? "✓ 100%"
+                      : `ост. ${stStatus.remaining_duty.toFixed(0)} кВт`}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+
+          {/* Placed Heat Exchangers */}
+          {exchangerCoords.map(({ hx, res, x }) => {
+            const yHot = layout.yMap.get(sideKey(hx.hot));
+            const yCold = layout.yMap.get(sideKey(hx.cold));
+            const isSel = selected.kind === "exchanger" && selected.id === hx.id;
+            const hasErr = res?.issues.some((i) => i.severity === "Error") ?? false;
+            const hasCross = (res?.cross_pinch_heat ?? 0) > 1e-3 || (res?.utility_pinch_penalty ?? 0) > 1e-3;
+            const loopSign = stepSignMap.get(hx.id);
+
+            const strokeCol = loopSign
+              ? loopSign > 0
+                ? "#0284c7"
+                : "#db2777"
+              : hasErr
+              ? "var(--danger)"
+              : hasCross
+              ? "var(--pinch)"
+              : isSel
+              ? "var(--accent)"
+              : "var(--text-main)";
+
+            const kind = res?.kind ?? "Recuperative";
+
+            if (kind === "Recuperative" && yHot !== undefined && yCold !== undefined) {
+              const yMid = 0.5 * (yHot + yCold);
+              return (
+                <g
+                  key={`hx-${hx.id}`}
+                  className="cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelect({ kind: "exchanger", id: hx.id });
+                  }}
+                >
+                  <line
+                    x1={x}
+                    y1={yHot}
+                    x2={x}
+                    y2={yCold}
+                    stroke={strokeCol}
+                    strokeWidth={loopSign || isSel ? 3 : 2}
+                  />
+                  {/* Hot node */}
+                  <circle cx={x} cy={yHot} r={12} fill="var(--bg-paper)" stroke={strokeCol} strokeWidth={loopSign || isSel ? 2.5 : 1.8} />
+                  <text x={x} y={yHot + 3.5} textAnchor="middle" fontSize={10} fontWeight={700} fill={strokeCol} className="num">
+                    {hx.id}
+                  </text>
+                  {/* Cold node */}
+                  <circle cx={x} cy={yCold} r={12} fill="var(--bg-paper)" stroke={strokeCol} strokeWidth={loopSign || isSel ? 2.5 : 1.8} />
+                  <text x={x} y={yCold + 3.5} textAnchor="middle" fontSize={10} fontWeight={700} fill={strokeCol} className="num">
+                    {hx.id}
+                  </text>
+                  {/* Duty badge at midpoint */}
+                  <rect
+                    x={x - 27}
+                    y={yMid - 9}
+                    width={54}
+                    height={17}
+                    rx={3}
+                    fill="var(--bg-paper)"
+                    stroke={strokeCol}
+                    strokeWidth={1}
+                  />
+                  <text x={x} y={yMid + 3} textAnchor="middle" fontSize={9.5} fontWeight={700} fill={strokeCol} className="num">
+                    {hx.duty.toFixed(0)}
+                  </text>
+                  {/* Loop sign pill */}
+                  {loopSign && (
+                    <text x={x + 15} y={yHot - 10} fontSize={10} fontWeight={800} fill={strokeCol} className="num">
+                      {loopSign > 0 ? "+ΔQ" : "−ΔQ"}
+                    </text>
+                  )}
+                  {/* Inline endpoint temperatures */}
+                  <text x={x - 15} y={yHot - 10} textAnchor="end" fontSize={8.5} fill="var(--text-muted)" className="num">
+                    {hx.t_hot_in.toFixed(1)}
+                  </text>
+                  <text x={x + 15} y={yHot + 17} textAnchor="start" fontSize={8.5} fill="var(--text-muted)" className="num">
+                    {hx.t_hot_out.toFixed(1)}
+                  </text>
+                  <text x={x - 15} y={yCold - 10} textAnchor="end" fontSize={8.5} fill="var(--text-muted)" className="num">
+                    {hx.t_cold_out.toFixed(1)}
+                  </text>
+                  <text x={x + 15} y={yCold + 17} textAnchor="start" fontSize={8.5} fill="var(--text-muted)" className="num">
+                    {hx.t_cold_in.toFixed(1)}
+                  </text>
+                </g>
+              );
+            }
+
+            // Heater or Cooler node
+            const yNode = kind === "Heater" ? yCold : yHot;
+            const yUtil = kind === "Heater" ? yHot : yCold;
+            if (yNode === undefined) return null;
+            const uColor = kind === "Heater" ? "var(--hot)" : "var(--cold)";
+
+            return (
+              <g
+                key={`hx-${hx.id}`}
+                className="cursor-pointer"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelect({ kind: "exchanger", id: hx.id });
+                }}
+              >
+                {showUtilities && yUtil !== undefined && (
+                  <line x1={x} y1={yNode} x2={x} y2={yUtil} stroke={uColor} strokeWidth={1.6} strokeDasharray="3 2" />
+                )}
+                <circle
+                  cx={x}
+                  cy={yNode}
+                  r={13}
+                  fill={kind === "Heater" ? "var(--hot-soft)" : "var(--cold-soft)"}
+                  stroke={loopSign ? strokeCol : hasErr || hasCross ? "var(--danger)" : uColor}
+                  strokeWidth={isSel || loopSign ? 2.6 : 1.9}
+                />
+                <text x={x} y={yNode + 4} textAnchor="middle" fontSize={10.5} fontWeight={800} fill={uColor} className="num">
+                  {kind === "Heater" ? `H${hx.id}` : `C${hx.id}`}
+                </text>
+                <text x={x} y={yNode + 24} textAnchor="middle" fontSize={9.5} fontWeight={600} fill={uColor} className="num">
+                  {hx.duty.toFixed(0)} кВт
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+
+        {/* QuickPlace Popover (floating right inside canvas) */}
+        {pendingMatch && (
+          <div
+            className="fixed top-24 right-84 z-40 w-80 border rounded-sm shadow-lg p-3"
+            style={{ background: "var(--bg-paper)", borderColor: "var(--accent)" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-2">
+              <span className="font-semibold text-[12px]">Новый теплообменник</span>
+              <button className="cad-btn" onClick={() => setPendingMatch(null)}>
+                <X size={12} />
+              </button>
+            </div>
+            <div className="text-[11px] mb-2 space-y-0.5">
+              <div>
+                Горячий: <b style={{ color: "var(--hot)" }}>{pendingMatch.hotLabel}</b>
+              </div>
+              <div>
+                Холодный: <b style={{ color: "var(--cold)" }}>{pendingMatch.coldLabel}</b>
+              </div>
+            </div>
+
+            <div className="space-y-2 text-[11px]">
+              <div>
+                <div className="mb-1" style={{ color: "var(--text-muted)" }}>Позиционирование:</div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      ["AbovePinch", "Выше пинча"],
+                      ["BelowPinch", "Ниже пинча"],
+                      ["FromInlets", "От входов"],
+                    ] as [PlacementMode, string][]
+                  ).map(([m, lbl]) => (
+                    <button
+                      key={m}
+                      className={`cad-btn justify-center ${placeMode === m ? "cad-btn-active" : ""}`}
+                      onClick={() => setPlaceMode(m)}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1" style={{ color: "var(--text-muted)" }}>Спецификация:</div>
+                <div className="grid grid-cols-2 gap-1 mb-1.5">
+                  <button className={`cad-btn justify-center ${specKind === "TickOff" ? "cad-btn-active" : ""}`} onClick={() => setSpecKind("TickOff")}>
+                    Tick-Off (исчерпать)
+                  </button>
+                  <button className={`cad-btn justify-center ${specKind === "Duty" ? "cad-btn-active" : ""}`} onClick={() => setSpecKind("Duty")}>
+                    Нагрузка Q (кВт)
+                  </button>
+                  <button className={`cad-btn justify-center ${specKind === "HotOut" ? "cad-btn-active" : ""}`} onClick={() => setSpecKind("HotOut")}>
+                    T_out гор. ({uT})
+                  </button>
+                  <button className={`cad-btn justify-center ${specKind === "ColdOut" ? "cad-btn-active" : ""}`} onClick={() => setSpecKind("ColdOut")}>
+                    T_out хол. ({uT})
+                  </button>
+                </div>
+                {specKind !== "TickOff" && (
+                  <input
+                    type="number"
+                    className="cad-input w-full num"
+                    value={specVal}
+                    onChange={(e) => setSpecVal(e.target.value)}
+                    placeholder="Значение"
+                  />
+                )}
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span style={{ color: "var(--text-muted)" }}>Корпуса 1–2 (0 = противоток):</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={12}
+                  className="cad-input w-16 num"
+                  value={hxShells}
+                  onChange={(e) => setHxShells(Math.max(0, Number(e.target.value) || 0))}
+                />
+              </div>
+
+              {placeError && (
+                <div className="p-1.5 rounded-xs text-[11px]" style={{ background: "var(--hot-soft)", color: "var(--danger)" }}>
+                  {placeError}
+                </div>
+              )}
+
+              <button
+                className="cad-btn cad-btn-primary w-full justify-center py-1.5"
+                disabled={busy}
+                onClick={confirmPlaceExchanger}
+              >
+                <Check size={13} /> {busy ? "Расчёт..." : "Установить теплообменник"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Stream Split Popover */}
+        {splitTargetId !== null && (
+          <div
+            className="fixed top-28 right-84 z-40 w-72 border rounded-sm shadow-lg p-3"
+            style={{ background: "var(--bg-paper)", borderColor: "var(--accent)" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-2">
+              <span className="font-semibold text-[12px]">Расщепление потока S{splitTargetId}</span>
+              <button className="cad-btn" onClick={() => setSplitTargetId(null)}>
+                <X size={12} />
+              </button>
+            </div>
+            <div className="text-[11px] mb-2">
+              Ветвь 1: <b className="num">{splitPct}%</b> · Ветвь 2: <b className="num">{100 - splitPct}%</b>
+            </div>
+            <input
+              type="range"
+              min={10}
+              max={90}
+              value={splitPct}
+              onChange={(e) => setSplitPct(Number(e.target.value))}
+              className="w-full mb-3"
+            />
+            <div className="flex gap-1.5">
+              <button
+                className="cad-btn cad-btn-primary flex-1 justify-center"
+                onClick={async () => {
+                  await onSetSplit(splitTargetId, [splitPct / 100, (100 - splitPct) / 100]);
+                  setSplitTargetId(null);
+                  onToolModeChange("select");
+                }}
+              >
+                Применить сплит
+              </button>
+              <button
+                className="cad-btn"
+                onClick={async () => {
+                  await onSetSplit(splitTargetId, []);
+                  setSplitTargetId(null);
+                }}
+              >
+                Снять
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
