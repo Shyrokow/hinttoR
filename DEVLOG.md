@@ -30,7 +30,8 @@
 
 ### Следующие шаги
 * [x] Установить `rustup` (`rustc 1.100.1`, `cargo 1.100.1`) и `OpenJDK 21` (`Temurin 21.0.13`) — решена проблема с корневым сертификатом `GlobalSign Root R46` через `certutil`.
+* [x] Зафиксировать первый коммит в Git (`main` → `dev`) и создать ветку `feat/hint-core-init` (идентичность `Shyrokow`).
+* [x] Поднять Cargo workspace (`crates/hint-core`): модели, декодер `Windows-1251`, парсер `.int`, алгоритм пинч-анализа (PTA, тепловой каскад, фазовые переходы, Composite / Grand Composite Curves) и интеграционные тесты на всех 9 `.int`-файлах (`cargo check --tests` проходит без ошибок и предупреждений).
+* [ ] Установить **Visual Studio Build Tools (Desktop development with C++)** для линковщика `link.exe` и прогнать `cargo test -- --nocapture`.
 * [ ] Скачать и распаковать `Ghidra` (понадобится на этапе сверки нетривиальных формул).
-* [ ] Зафиксировать первый коммит в Git (`main` → `dev`) и создать ветку `feat/hint-core-init`.
-* [ ] Поднять Cargo workspace (`crates/hint-core`): парсер `.int` (заголовок, потоки, CP1251 → UTF-8, хвостовые блоки) + базовый пинч-анализ (PTA, каскад, $Q_{H,\min}$, $Q_{C,\min}$, Composite / Grand Composite Curves).
 * [ ] Подготовить эталонные Golden-результаты из оригинального HINT 2.2 для `1.int` и остальных примеров.

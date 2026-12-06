@@ -1,0 +1,9 @@
+[package]
+name = "hint-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Core Pinch Analysis, Heat Exchanger Network (HEN) math engine, and legacy HINT 2.2 (.int) importer"
+
+[dependencies]
