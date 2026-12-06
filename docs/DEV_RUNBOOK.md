@@ -1,4 +1,4 @@
-# Dev Runbook — `hinttoR`
+# Dev Runbook — `Hitori` (ранее `hinttoR`)
 
 Краткая шпаргалка для быстрого старта локального окружения (после перезапуска ПК, нового чата или `/compact`).
 
@@ -22,11 +22,11 @@ $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";"
 
 ## 3. Сборка, тесты, линтер и запуск Tauri v2
 
-### Сборка автономного `hinttoR.exe` в корень проекта (двойной клик без dev-сервера)
+### Сборка автономного `Hitori.exe` в корень проекта (двойной клик без dev-сервера)
 ```powershell
 pnpm --dir ui build
-cargo build --release -p hinttor-app --features custom-protocol
-Copy-Item target\release\hinttor-app.exe hinttoR.exe -Force
+cargo build --release -p hitori-app --features custom-protocol
+Copy-Item target\release\hitori-app.exe Hitori.exe -Force
 ```
 
 ### Запуск десктопного приложения (dev-режим с hot-reload)

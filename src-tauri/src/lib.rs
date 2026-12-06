@@ -560,5 +560,5 @@ pub fn run() {
             generate_report_cmd,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running hinttoR Tauri application");
+        .expect("error while running Hitori Tauri application");
 }

@@ -57,7 +57,7 @@ pub fn generate_html_report(
     let u_t = doc.project.temperature_scale.symbol();
     let mut h = String::with_capacity(8192);
     h.push_str("<!DOCTYPE html><html lang=\"ru\"><head><meta charset=\"utf-8\">");
-    h.push_str(&format!("<title>Отчёт hinttoR — {}</title>", escape_html(&doc.title)));
+    h.push_str(&format!("<title>Отчёт Hitori — {}</title>", escape_html(&doc.title)));
     h.push_str(
         "<style>\
         body{font-family:'Segoe UI',Inter,Arial,sans-serif;color:#0f172a;background:#fff;margin:28px;font-size:13px;line-height:1.45;}\
@@ -208,7 +208,7 @@ pub fn generate_html_report(
         ));
     }
 
-    h.push_str("<hr><p style=\"font-size:11px;color:#64748b\">Сформировано в <b>hinttoR v2</b> — Rust + Tauri v2 Pinch Analysis Workstation.</p></body></html>");
+    h.push_str("<hr><p style=\"font-size:11px;color:#64748b\">Сформировано в <b>Hitori v2</b> — Rust + Tauri v2 Pinch Analysis Workstation.</p></body></html>");
     h
 }
 
