@@ -27,6 +27,11 @@ Hint/
 *.isu
 *.exe
 
+# Reference textbooks & proprietary documents (keep local only)
+*.pdf
+*.doc
+*.docx
+
 # Ghidra project files
 *.gpr
 *.rep/
