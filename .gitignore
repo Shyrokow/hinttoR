@@ -27,6 +27,7 @@ Hint/
 *.int
 *.isu
 *.exe
+*.mp4
 
 # Reference textbooks & proprietary documents (keep local only)
 *.pdf
