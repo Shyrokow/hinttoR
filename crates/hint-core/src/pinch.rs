@@ -1,12 +1,14 @@
 //! Problem Table Algorithm (PTA), Heat Cascade, Pinch Points,
 //! Composite Curves, and Grand Composite Curve (GCC).
 
+use serde::{Deserialize, Serialize};
+
 use crate::model::{Stream, StreamKind};
 
 const EPS: f64 = 1e-7;
 
 /// A single temperature interval in the Problem Table Algorithm.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CascadeInterval {
     pub t_high_shifted: f64,
     pub t_low_shifted: f64,
@@ -17,14 +19,14 @@ pub struct CascadeInterval {
 }
 
 /// A point on the Grand Composite Curve `(enthalpy_kw, shifted_temp)`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CurvePoint {
     pub enthalpy: f64,
     pub temperature: f64,
 }
 
 /// Full Pinch Analysis result for a given `ΔT_min`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PinchResult {
     pub dt_min: f64,
     /// Minimum hot utility required (`Q_H,min`, kW).

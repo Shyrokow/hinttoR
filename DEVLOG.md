@@ -55,4 +55,13 @@
   * автоматический поиск всех **тепловых путей (`find_paths`)** от горячей до холодной утилиты;
   * сдвиг тепловой нагрузки **`apply_shift`** (с пересчётом температур по потокам и удалением аппаратов при разрыве петли) и кривая **`analyze_shift_cost`** (`Loops & Paths -> Cost Analysis`).
   * Итого **16/16 тестов** за `0.00 с` и `cargo clippy --tests -- -D warnings` — 0 замечаний.
-* [ ] Следующий этап: поднять **каркас Tauri v2 + React/TS (MVP UI)** (`feat/ui-tauri-mvp`) — таблица потоков, каскад, графики кривых, интерактивная Grid Diagram с постановкой рекуперативных/утилитных ТО и Loops & Paths!
+* [x] Ветка `feat/ui-tauri-mvp`: поднят первый полноценный десктопный интерфейс **Tauri v2 + React 19 + TypeScript + Tailwind v4**:
+  * в `hint-core` добавлена полная `serde` / `serde_json` сериализация и модуль [document.rs](crates/hint-core/src/document.rs) (открытый формат `.hint.json`);
+  * создан бэкенд `src-tauri/` с 12 IPC-командами, нативными диалогами Open/Save и сгенерированными иконками `icon.png` / `icon.ico`;
+  * создан фронтенд `ui/`:
+    * **Потоки и утилиты** — редактируемая таблица (UTF-8), утилиты, экономическая модель;
+    * **Пинч и графики** — KPI, интерактивные SVG **Composite Curves**, **Grand Composite Curve**, **$\Delta T_{\min}$-свип и оптимизатор**, **Тепловой каскад** (замена `Cascada.ocx`) и **Feasibility**;
+    * **Сетка ТО (`Grid Diagram`)** — визуальная схема в стиле HINT с пинч-пунктиром, постановкой рекуперативных/утилитных ТО (`TickOff` / `Q` / `T_out`, `AbovePinch` / `BelowPinch` / `FromInlets`), сплитом потоков, живой диагностикой ошибок и **Remaining Problem Analysis**;
+    * **Петли и пути** — матрица `NAM` (+ экспорт `.dat`), `Maximum Tree`, разрыв петель в 1 клик, сдвиг по путям и график `Cost Analysis`.
+  * Все проверки пройдены с 0 ошибок и 0 предупреждений: `pnpm --dir ui typecheck && pnpm --dir ui build`, `cargo test --offline --workspace` (16/16), `cargo clippy --offline --workspace --tests -- -D warnings`.
+* [ ] Следующий этап: **Этап 5 — ИИ-ассистент (`crates/hint-ai`, ветка `feat/ai-copilot`)** с tool-calling к `hint-core` + точечная сверка табличных формул стоимости/эксергии в Ghidra.

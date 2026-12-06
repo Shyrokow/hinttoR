@@ -1,19 +1,21 @@
 //! Pinch Design Method (PDM) Feasibility checks (Above Pinch & Below Pinch).
 
+use serde::{Deserialize, Serialize};
+
 use crate::model::{Stream, StreamKind};
 use crate::pinch::PinchResult;
 
 const EPS: f64 = 1e-7;
 
 /// Which side of the pinch is being evaluated.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PinchSide {
     Above,
     Below,
 }
 
 /// Summary of a stream touching the pinch on a given side.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PinchStreamInfo {
     pub stream_id: usize,
     pub name: String,
@@ -23,7 +25,7 @@ pub struct PinchStreamInfo {
 }
 
 /// Pairwise feasibility check between a hot stream and a cold stream at the pinch.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MatchFeasibility {
     pub hot_stream_id: usize,
     pub cold_stream_id: usize,
@@ -34,7 +36,7 @@ pub struct MatchFeasibility {
 }
 
 /// Complete feasibility report for one side of the pinch (Above or Below).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SideFeasibility {
     pub side: PinchSide,
     pub hot_streams_at_pinch: Vec<PinchStreamInfo>,
@@ -46,7 +48,7 @@ pub struct SideFeasibility {
 }
 
 /// Combined feasibility analysis for both sides of the primary pinch.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FeasibilityReport {
     pub t_pinch_hot: Option<f64>,
     pub t_pinch_cold: Option<f64>,

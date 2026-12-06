@@ -1,7 +1,9 @@
 //! Core domain models for Heat Integration / Pinch Analysis.
 
+use serde::{Deserialize, Serialize};
+
 /// 2D rectangle (used for Grid Diagram layout compatibility with legacy HINT).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Rect {
     pub left: i32,
     pub top: i32,
@@ -10,7 +12,7 @@ pub struct Rect {
 }
 
 /// Capital cost correlation for a heat exchanger: `Cost = a + b * Area^c`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CostCorrelation {
     pub a: f64,
     pub b: f64,
@@ -28,7 +30,7 @@ impl Default for CostCorrelation {
 }
 
 /// A single `(temperature, enthalpy)` point on a stream's T-H curve.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct TempEnthalpyPoint {
     /// Temperature (in project temperature units, typically °C or K).
     pub temperature: f64,
@@ -37,7 +39,7 @@ pub struct TempEnthalpyPoint {
 }
 
 /// Thermal classification of a process stream.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StreamKind {
     /// Releases heat (`ΔH < 0` or `T_supply > T_target`).
     Hot,
@@ -46,7 +48,7 @@ pub enum StreamKind {
 }
 
 /// A process stream (linear, isothermal phase-change, or piecewise non-linear).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Stream {
     pub id: usize,
     pub name: String,
@@ -129,7 +131,7 @@ impl Stream {
 }
 
 /// Top-level Heat Integration project.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
     pub format_version: u32,
     pub dt_min: f64,

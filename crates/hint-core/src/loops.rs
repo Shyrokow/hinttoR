@@ -7,6 +7,8 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
+
 use crate::hen::{ExchangerSide, HeatExchangerNetwork, UtilityKind};
 use crate::targeting::CostModel;
 
@@ -15,7 +17,7 @@ const MAX_ENUMERATED_LOOPS: usize = 200;
 const MAX_ENUMERATED_PATHS: usize = 200;
 
 /// A node in the HEN bipartite multigraph (either a process stream or a utility).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum GraphNode {
     ProcessStream(usize),
     Utility(usize),
@@ -31,7 +33,7 @@ impl GraphNode {
 }
 
 /// Node Adjacency Matrix (`NAM`) and topological invariants of a HEN.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeAdjacencyMatrix {
     pub nodes: Vec<GraphNode>,
     pub labels: Vec<String>,
@@ -61,7 +63,7 @@ impl NodeAdjacencyMatrix {
 }
 
 /// Maximum Spanning Forest (prioritizing highest-duty exchangers, as in HINT `Maximum Tree`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MaximumTree {
     /// Exchanger IDs belonging to the maximum spanning forest.
     pub tree_exchanger_ids: Vec<usize>,
@@ -70,7 +72,7 @@ pub struct MaximumTree {
 }
 
 /// A single heat exchanger step in a Loop or Path with its alternating shift sign (`+1` or `-1`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShiftStep {
     pub exchanger_id: usize,
     /// Alternating direction of heat shift: `+1` adds `+ΔQ`, `-1` adds `-ΔQ`.
@@ -78,7 +80,7 @@ pub struct ShiftStep {
 }
 
 /// A closed Heat Load Loop (`+ΔQ, -ΔQ, +ΔQ, -ΔQ, ...`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HeatLoadLoop {
     pub steps: Vec<ShiftStep>,
     /// Maximum positive `ΔQ` before a `-1` exchanger reaches `0 kW` (breaking the loop).
@@ -92,7 +94,7 @@ pub struct HeatLoadLoop {
 }
 
 /// An open Heat Load Path connecting a Hot Utility (`+1`) through recuperative exchangers to a Cold Utility (`+1`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HeatLoadPath {
     pub hot_utility_id: usize,
     pub cold_utility_id: usize,
@@ -104,7 +106,7 @@ pub struct HeatLoadPath {
 }
 
 /// Single point on HINT's `Loops & Paths -> Cost Analysis` curve.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShiftCostPoint {
     pub delta_q: f64,
     /// Minimum endpoint approach temperature across all remaining exchangers (`K`).

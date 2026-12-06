@@ -8,6 +8,8 @@
 //! - Per-exchanger `U`, `ΔT_LM`, `F_T` (multi-shell 1-2), Area, CAPEX & OPEX
 //! - Remaining Problem Analysis (energy & area penalty of partial networks)
 
+use serde::{Deserialize, Serialize};
+
 use crate::model::{CostCorrelation, Stream, StreamKind, TempEnthalpyPoint};
 use crate::pinch::{analyze_pinch, PinchResult};
 use crate::targeting::{compute_area_target, lmtd, CostModel};
@@ -15,14 +17,14 @@ use crate::targeting::{compute_area_target, lmtd, CostModel};
 const EPS: f64 = 1e-6;
 
 /// Whether a utility supplies heat (`Hot`, e.g. steam/furnace) or removes heat (`Cold`, e.g. cooling water).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UtilityKind {
     Hot,
     Cold,
 }
 
 /// External heating or cooling utility.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Utility {
     pub id: usize,
     pub name: String,
@@ -80,7 +82,7 @@ impl Utility {
 }
 
 /// Parallel split of a process stream into branches whose fractions sum to `1.0`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StreamSplit {
     pub stream_id: usize,
     /// Split fractions for each branch (`0..fractions.len()`), each > 0 and summing to 1.0.
@@ -129,7 +131,7 @@ impl StreamSplit {
 }
 
 /// One side (hot or cold) of a heat exchanger.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExchangerSide {
     ProcessStream {
         stream_id: usize,
@@ -142,7 +144,7 @@ pub enum ExchangerSide {
 }
 
 /// High-level classification of a heat exchanger unit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExchangerKind {
     /// Process hot stream matched with process cold stream.
     Recuperative,
@@ -155,7 +157,7 @@ pub enum ExchangerKind {
 }
 
 /// Specification used when interactively placing a heat exchanger (mirrors HINT `Specifications`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum ExchangerSpec {
     /// Explicit heat load `Q` (kW).
     Duty(f64),
@@ -168,7 +170,7 @@ pub enum ExchangerSpec {
 }
 
 /// A placed heat exchanger unit in the network.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HeatExchanger {
     pub id: usize,
     pub name: String,
@@ -206,7 +208,7 @@ impl HeatExchanger {
 }
 
 /// Severity of a diagnostic issue in the HEN.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IssueSeverity {
     /// Physically impossible or invalid configuration (temperature crossover, wrong stream polarity, over-duty).
     Error,
@@ -215,17 +217,17 @@ pub enum IssueSeverity {
 }
 
 /// Diagnostic message for `Heat Exchangers -> Errors` and `Matches across the pinch`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HenIssue {
     pub severity: IssueSeverity,
     pub exchanger_id: Option<usize>,
     pub stream_id: Option<usize>,
-    pub code: &'static str,
+    pub code: String,
     pub message: String,
 }
 
 /// Computed performance & validation report for a single heat exchanger.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExchangerResult {
     pub exchanger_id: usize,
     pub name: String,
@@ -247,7 +249,7 @@ pub struct ExchangerResult {
 }
 
 /// Coverage / remaining balance for a single process stream.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StreamNetworkStatus {
     pub stream_id: usize,
     pub name: String,
@@ -262,7 +264,7 @@ pub struct StreamNetworkStatus {
 }
 
 /// Complete network evaluation summary.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NetworkEvaluation {
     pub dt_min: f64,
     pub pinch: PinchResult,
@@ -285,7 +287,7 @@ pub struct NetworkEvaluation {
 }
 
 /// Result of HINT's `Heat Exchangers -> Remaining Problem` analysis.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RemainingProblemResult {
     /// Original target minimum hot utility (kW).
     pub original_q_hot_min: f64,
@@ -386,7 +388,7 @@ pub fn shell_and_tube_ft(
 }
 
 /// Interactive Heat Exchanger Network builder and evaluator.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeatExchangerNetwork {
     pub streams: Vec<Stream>,
     pub dt_min: f64,
@@ -943,7 +945,7 @@ impl HeatExchangerNetwork {
                     severity: IssueSeverity::Error,
                     exchanger_id: Some(hx.id),
                     stream_id: Some(stream_id),
-                    code: "WRONG_STREAM_KIND",
+                    code: "WRONG_STREAM_KIND".to_string(),
                     message: format!("Stream {stream_id} is Cold, cannot be on the hot side"),
                 });
             }
@@ -955,7 +957,7 @@ impl HeatExchangerNetwork {
                     severity: IssueSeverity::Error,
                     exchanger_id: Some(hx.id),
                     stream_id: Some(stream_id),
-                    code: "WRONG_STREAM_KIND",
+                    code: "WRONG_STREAM_KIND".to_string(),
                     message: format!("Stream {stream_id} is Hot, cannot be on the cold side"),
                 });
             }
@@ -969,7 +971,7 @@ impl HeatExchangerNetwork {
                     severity: IssueSeverity::Error,
                     exchanger_id: Some(hx.id),
                     stream_id: None,
-                    code: "TEMP_CROSSOVER",
+                    code: "TEMP_CROSSOVER".to_string(),
                     message: format!(
                         "Temperature crossover in '{}': ΔT_hot_end={dt_hot_end:.2} K, ΔT_cold_end={dt_cold_end:.2} K",
                         hx.name
@@ -982,7 +984,7 @@ impl HeatExchangerNetwork {
                         severity: IssueSeverity::Warning,
                         exchanger_id: Some(hx.id),
                         stream_id: None,
-                        code: "DT_MIN_VIOLATION",
+                        code: "DT_MIN_VIOLATION".to_string(),
                         message: format!(
                             "Minimum approach in '{}' is {min_dt:.2} K < ΔT_min ({:.2} K)",
                             hx.name, self.dt_min
@@ -1005,7 +1007,7 @@ impl HeatExchangerNetwork {
                     severity: IssueSeverity::Error,
                     exchanger_id: Some(hx.id),
                     stream_id: None,
-                    code: "FT_INFEASIBLE",
+                    code: "FT_INFEASIBLE".to_string(),
                     message: format!(
                         "1-2 exchanger '{}' is infeasible with {} shell(s); increase shell count",
                         hx.name, hx.shells
@@ -1075,7 +1077,7 @@ impl HeatExchangerNetwork {
                                 severity: IssueSeverity::Warning,
                                 exchanger_id: Some(hx.id),
                                 stream_id: None,
-                                code: "CROSS_PINCH_MATCH",
+                                code: "CROSS_PINCH_MATCH".to_string(),
                                 message: format!(
                                     "'{}' transfers {cross:.2} kW across the pinch ({thp:.1} / {tcp:.1})",
                                     hx.name
@@ -1090,7 +1092,7 @@ impl HeatExchangerNetwork {
                                 severity: IssueSeverity::Warning,
                                 exchanger_id: Some(hx.id),
                                 stream_id: None,
-                                code: "COLD_UTILITY_ABOVE_PINCH",
+                                code: "COLD_UTILITY_ABOVE_PINCH".to_string(),
                                 message: format!(
                                     "Cooler '{}' removes {q_h_above:.2} kW above the hot pinch ({thp:.1})",
                                     hx.name
@@ -1106,7 +1108,7 @@ impl HeatExchangerNetwork {
                                 severity: IssueSeverity::Warning,
                                 exchanger_id: Some(hx.id),
                                 stream_id: None,
-                                code: "HOT_UTILITY_BELOW_PINCH",
+                                code: "HOT_UTILITY_BELOW_PINCH".to_string(),
                                 message: format!(
                                     "Heater '{}' supplies {q_c_below:.2} kW below the cold pinch ({tcp:.1})",
                                     hx.name
@@ -1182,7 +1184,7 @@ impl HeatExchangerNetwork {
                     severity: IssueSeverity::Error,
                     exchanger_id: None,
                     stream_id: Some(s.id),
-                    code: "OVER_ASSIGNED_DUTY",
+                    code: "OVER_ASSIGNED_DUTY".to_string(),
                     message: format!(
                         "Stream {} ('{}') assigned {assigned:.2} kW > required {required:.2} kW",
                         s.id, s.name
