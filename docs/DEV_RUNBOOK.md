@@ -22,6 +22,13 @@ $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";"
 
 ## 3. Сборка, тесты, линтер и запуск Tauri v2
 
+### Сборка автономного `hinttoR.exe` в корень проекта (двойной клик без dev-сервера)
+```powershell
+pnpm --dir ui build
+cargo build --release -p hinttor-app --features custom-protocol
+Copy-Item target\release\hinttor-app.exe hinttoR.exe -Force
+```
+
 ### Запуск десктопного приложения (dev-режим с hot-reload)
 В обычном терминале Windows (из корня проекта):
 ```cmd
