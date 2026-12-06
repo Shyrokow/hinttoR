@@ -25,6 +25,7 @@ Thumbs.db
 Hint/
 *.int
 *.isu
+*.exe
 
 # Ghidra project files
 *.gpr
