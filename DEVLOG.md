@@ -1,4 +1,4 @@
-# Дневник разработки `hinttoR` (DEVLOG)
+# Дневник разработки `Hitori` (ранее `hinttoR`) — DEVLOG
 
 Здесь фиксируется вся история исследования оригинала, архитектурные решения, прогресс и следующие шаги.
 
@@ -30,7 +30,135 @@
 
 ### Следующие шаги
 * [x] Установить `rustup` (`rustc 1.100.1`, `cargo 1.100.1`) и `OpenJDK 21` (`Temurin 21.0.13`) — решена проблема с корневым сертификатом `GlobalSign Root R46` через `certutil`.
-* [ ] Скачать и распаковать `Ghidra` (понадобится на этапе сверки нетривиальных формул).
-* [ ] Зафиксировать первый коммит в Git (`main` → `dev`) и создать ветку `feat/hint-core-init`.
-* [ ] Поднять Cargo workspace (`crates/hint-core`): парсер `.int` (заголовок, потоки, CP1251 → UTF-8, хвостовые блоки) + базовый пинч-анализ (PTA, каскад, $Q_{H,\min}$, $Q_{C,\min}$, Composite / Grand Composite Curves).
-* [ ] Подготовить эталонные Golden-результаты из оригинального HINT 2.2 для `1.int` и остальных примеров.
+* [x] Зафиксировать первый коммит в Git (`main` → `dev`) и создать ветку `feat/hint-core-init` (идентичность `Shyrokow`).
+* [x] Поднять Cargo workspace (`crates/hint-core`): модели, декодер `Windows-1251`, парсер `.int`, алгоритм пинч-анализа (PTA, тепловой каскад, фазовые переходы, Composite / Grand Composite Curves) и интеграционные тесты на всех 9 `.int`-файлах (`cargo check --tests` проходит без ошибок и предупреждений).
+* [x] Установить **Visual Studio Build Tools 2022 (Desktop development with C++)** и прогнать `cargo test -- --nocapture` — **все 4 теста (включая все 9 реальных `.int`-файлов) успешно пройдены за 0.00с!**
+  * `1.int` (12 потоков, $\Delta T_{\min}=18.5$): $Q_{H,\min}=1811.26$ кВт, $Q_{C,\min}=1810.27$ кВт, $T^*_{\text{pinch}}=50.75$ ($60.0 / 41.5$).
+  * `Выпарка Быка...IntEn1` (6 потоков, $\Delta T_{\min}=8$): $Q_{H,\min}=395.39$ кВт, $Q_{C,\min}=81.20$ кВт, $T^*_{\text{pinch}}=88.0$ ($92.0 / 84.0$).
+  * `Кагальник_1` (17 потоков, $\Delta T_{\min}=15$): $Q_{H,\min}=48899.96$ кВт, $Q_{C,\min}=50595.38$ кВт, $T^*_{\text{pinch}}=76.5$ ($84.0 / 69.0$).
+  * `Ректификация Быка` (4 потока, $\Delta T_{\min}=10$): $Q_{H,\min}=78.79$ кВт, $Q_{C,\min}=43.38$ кВт, $T^*_{\text{pinch}}=30.0$ ($35.0 / 25.0$).
+* [x] Сверить `1.int` со скриншотом Grid Diagram из оригинального HINT 2.2 и аналитическим балансом: все 12 потоков, пинч `60.0 | 41.5`, $Q_{H,\min} = 1811.263$ кВт и $Q_{C,\min} = 1810.266$ кВт совпали на 100% — закреплено как Golden-тест (`golden_test_1_int_matches_hint_2_2_screenshot_and_exact_balance`).
+* [x] Ветка `feat/area-cost-targeting`: реализованы **Area Target** (Bath Formula с поддержкой фазовых переходов и сбалансированных кривых с утилитами), **$N_{\min}$** (Above / Below / MER / Overall), **Cost Target** (CAPEX / OPEX / TAC, аннуитет, Lang Factor), **свипы и оптимизация $\Delta T_{\min}$**, а также **Pinch Feasibility** (проверка критериев числа потоков и $CP$ выше и ниже пинча). Все 8 тестов и `cargo clippy --tests -- -D warnings` проходят чисто.
+* [x] Добавлены [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md) и [docs/DEV_RUNBOOK.md](docs/DEV_RUNBOOK.md) (единый стандарт веток, коммитов и шпаргалка окружения, перенесённые и адаптированные из проекта `site`).
+* [x] Создан приватный репозиторий GitHub `Shyrokow/hinttoR` и запушены ветки `main` и `dev`.
+* [x] Ветка `feat/core-hen-engine`: реализован полноценный **движок сети теплообменников (`hen.rs`)** по правилам HINT 2.2:
+  * постановка **рекуперативных**, **нагревательных (Hot Utility)** и **охлаждающих (Cold Utility)** теплообменников (`place_above_pinch`, `place_below_pinch`, `place_from_inlets`, `add_exchanger_explicit`) со спецификациями `Duty`, `HotOutletTemp`, `ColdOutletTemp` и `TickOff`;
+  * **разбиение потоков (`StreamSplit`)** и расчёт температуры смешения ветвей;
+  * проверка **всех правил пинч-дизайна** и 2-го начала: `TEMP_CROSSOVER`, `DT_MIN_VIOLATION`, `WRONG_STREAM_KIND`, `OVER_ASSIGNED_DUTY`, **перенос тепла через пинч (`CROSS_PINCH_MATCH`)**, **холодная утилита выше пинча (`COLD_UTILITY_ABOVE_PINCH`)**, **горячая утилита ниже пинча (`HOT_UTILITY_BELOW_PINCH`)**;
+  * расчёт $U$, $\Delta T_{\text{LM}}$, поправочного коэффициента $F_T$ для многокорпусных 1-2 ТО (Bowman-Mueller-Nagle), площади, CAPEX и OPEX;
+  * **Remaining Problem Analysis** (прогноз энергетического и площадного штрафа для частично собранной сети);
+  * протестировано на полной MER-сети с разбиением потоков (Linnhoff 4-stream) и на реальной 3-корпусной выпарной установке из `1.int` (2 рекуперативных + 1 нагреватель + 1 холодильник, штраф энергии = `0.00 кВт`). Итого **14/14 тестов** + строгий `cargo clippy --tests -- -D warnings` чисто.
+* [x] Ветка `feat/core-loops-paths`: реализован модуль эволюции сети **Loops & Paths** (`loops.rs`):
+  * **NAM (Node Adjacency Matrix)** с экспортом в `.dat` (`Export as .dat`) и подсчётом числа независимых петель по формуле Эйлера ($E - V + C$);
+  * **Maximum Spanning Tree / Forest** (приоритет по максимальной тепловой нагрузке);
+  * автоматический поиск всех **тепловых петель (`find_loops`)**, включая параллельные 2-аппаратные петли на мультиграфе и циклы длиной $\ge 4$;
+  * автоматический поиск всех **тепловых путей (`find_paths`)** от горячей до холодной утилиты;
+  * сдвиг тепловой нагрузки **`apply_shift`** (с пересчётом температур по потокам и удалением аппаратов при разрыве петли) и кривая **`analyze_shift_cost`** (`Loops & Paths -> Cost Analysis`).
+  * Итого **16/16 тестов** за `0.00 с` и `cargo clippy --tests -- -D warnings` — 0 замечаний.
+* [x] Ветка `feat/ui-tauri-mvp`: поднят первый полноценный десктопный интерфейс **Tauri v2 + React 19 + TypeScript + Tailwind v4**:
+  * в `hint-core` добавлена полная `serde` / `serde_json` сериализация и модуль [document.rs](crates/hint-core/src/document.rs) (открытый формат `.hint.json`);
+  * создан бэкенд `src-tauri/` с 12 IPC-командами, нативными диалогами Open/Save и сгенерированными иконками `icon.png` / `icon.ico`;
+  * создан фронтенд `ui/`:
+    * **Потоки и утилиты** — редактируемая таблица (UTF-8), утилиты, экономическая модель;
+    * **Пинч и графики** — KPI, интерактивные SVG **Composite Curves**, **Grand Composite Curve**, **$\Delta T_{\min}$-свип и оптимизатор**, **Тепловой каскад** (замена `Cascada.ocx`) и **Feasibility**;
+    * **Сетка ТО (`Grid Diagram`)** — визуальная схема в стиле HINT с пинч-пунктиром, постановкой рекуперативных/утилитных ТО (`TickOff` / `Q` / `T_out`, `AbovePinch` / `BelowPinch` / `FromInlets`), сплитом потоков, живой диагностикой ошибок и **Remaining Problem Analysis**;
+    * **Петли и пути** — матрица `NAM` (+ экспорт `.dat`), `Maximum Tree`, разрыв петель в 1 клик, сдвиг по путям и график `Cost Analysis`.
+  * Все проверки пройдены с 0 ошибок и 0 предупреждений: `pnpm --dir ui typecheck && pnpm --dir ui build`, `cargo test --offline --workspace` (16/16), `cargo clippy --offline --workspace --tests -- -D warnings`.
+  * Собран и проверен первый автономный бинарник `hinttoR.exe` (`--release --features custom-protocol`, 10.31 МБ).
+
+---
+
+## 2026-12-06 — День 1 (Часть 2): Полный аудит HINT 2.2, синтез теории пинч-анализа и проектирование архитектуры v2
+
+### Причины архитектурного разворота
+По результатам проверки прототипа v1 принято решение:
+1. **Полностью перепроектировать UI и архитектуру** — отказаться от «веб-дашборда с тёмными карточками» в пользу классической инженерной CAD-рабочей станции (**Desktop Workbench**) вокруг живой Grid Diagram.
+2. **Отложить ИИ-модуль (`crates/hint-ai`)** до готовности полноценного расчётного ядра v2 и удобного интерфейса.
+3. **Сначала глубоко разобрать оригинал `IntEn.exe` и теорию пинч-анализа** по 4 справочным источникам.
+
+### Что сделано
+1. **Изучены 4 теоретических и промышленных источника (добавлены в `.gitignore` локально):**
+   * *Смит Р., Клемеш Й., Товажнянский Л.Л., Капустенко П.А., Ульев Л.М. «Основы интеграции тепловых процессов»* (Харьков, НТУ «ХПИ», 2000, 458 с. — извлечены все 459 страниц текста и разобраны гл. 1–9 + Приложения Д, Е + Глоссарий).
+   * *Cheresources «Pinch Technology: Basics for the Beginners»* (`pinchtech.pdf`, 32 с.).
+   * *Kemper / Desmet Ballestra «Energy Integration & Steam Economy»* (`Kemper IOMSA 2009 KC.pdf`, 43 с.).
+   * *Поверочный тепловой расчёт парогенератора НПЗ* (`Парогенератор для НПЗ.doc`).
+   * Создана прикладная формульная выжимка для ядра и UI: [docs/THEORY_DIGEST.md](docs/THEORY_DIGEST.md) (включая выявленные опечатки в печатном издании Смита 2000: знаменатель $P$ в (4.23), $\Delta T_{LM}$ vs $T_{LM}$ в (8.3), знак в (8.5–8.6)).
+2. **Завершён глубокий статический аудит `Hint/IntEn.exe` ([docs/HINT_ORIGINAL_SPEC.md](docs/HINT_ORIGINAL_SPEC.md)):**
+   * Детально проанализированы все **11 меню, 87 диалогов, таблица строк и секция `.data`** `IntEn.exe`.
+   * Извлечены **все 10 корреляций теплоотдачи (`Nu`/`h`)**, **20 физических свойств** (с дефолтами воды), **22 типа теплообменников**, **26 материалов**, **5 классов давления (`150–900 psi`)**, база **CEPCI 1999 = `390.6`**, таблица **Lang Factor** (`3.40` / `3.15` / `2.80` по 9 статьям), встроенный LP-решатель (GLPK), все 9 диагностических ошибок/предупреждений и точная модель горячих клавиш Grid Diagram.
+   * Задокументирован проверенный пользователем фикс запуска оригинального `IntEn.exe` на **Windows 11** (`for %i in (*.ocx) do C:\Windows\SysWOW64\regsvr32.exe "%i"` от администратора).
+   * Сформирован точечный чек-лист из 5 функций для сверки в Ghidra.
+3. **Уточнена бинарная спецификация `.int` до v0.2 ([docs/INT_FORMAT.md](docs/INT_FORMAT.md)):**
+   * Установлен **истинный размер заголовка — 212 байт** (в v0.1 был сдвиг +12 байт на `mcp` и `is_cold` первого потока).
+   * Расшифрованы поля экономики (`op_cost`, `h_util`, `interest_rate`, `lang_factor`, `payback_years`), все 20 физических свойств потока и запись теплообменника `CCambiador` в `Выпарка БыкаBackup_of_IntEn1.int.int` (`Cost = 5473.6597`, `Area = 0.9288` — совпадение по $a + b A^c$ до 13 знаков!).
+4. **Спроектирована полная архитектура v2 и UI/UX спецификация:**
+   * [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — полная модульная архитектура, Gap Analysis текущего `hint-core`, IPC-контракт и 4-фазный план чистой пересборки.
+   * [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md) — дизайн-система **«Engineering Paper»**, полноэкранный Desktop Workbench (MenuBar, Toolbar, Проводник, Инспектор с $T$-$Q$ профилями ТО, Нижний док, Split View, Status Bar) и интерактивная Grid Diagram с прямым соединением потоков.
+   * Обновлён [README.md](README.md) и [.gitignore](.gitignore).
+
+### Итоговый статус плана пересборки (Фазы B, C и сборка v2 `.exe`)
+* [x] **Фаза B (`feat/core-v2-upgrade`, вмержено в `dev`):** полный апгрейд расчётного ядра `crates/hint-core` и IPC-слоя `src-tauri/`.
+* [x] **Фаза C (`feat/ui-workstation-v2`, вмержено в `dev`):** чистая пересборка фронтенда `ui/` в CAD-рабочую станцию (**Desktop Workbench v2**).
+* [x] **Фаза D (Часть 1 — автономный бинарник):** собран и верифицирован автономный `hinttoR.exe` v2 (`10.2 МБ`, `--release --features custom-protocol`, встроенный бандл `ui/dist`).
+* [ ] **Фаза D (Часть 2 — дальнейшая верификация):** точечная сверка 5 таблиц стоимости и десериализации в Ghidra + экспорт обратно в бинарный `.int`.
+* [ ] **Фаза E (отложено по решению пользователя):** `crates/hint-ai`.
+
+---
+
+## 2026-12-07 — День 2: Реализация ядра v2 (`hint-core`), CAD-рабочей станции (`ui/` v2) и выпуск `hinttoR.exe` v2
+
+### Фаза B — Апгрейд вычислительного ядра `crates/hint-core` и `src-tauri/` (ветка `feat/core-v2-upgrade`)
+1. **Модели и бинарный парсер `.int` (`model.rs`, `legacy_int.rs`, `document.rs`):**
+   * Введены `TemperatureScale` (`Celsius`/`Kelvin`), 20 физических свойств потока (`PhysicalProperties` с дефолтами воды из HINT 2.2), `IntegrityArea`, `ProjectEconomics`, `AnalysisSettings` (`use_1_2_shells`, `x_p=0.9`, `max_shell_area=500`, `split_capex_above_below`, `t_ambient_k=298.15`, параметры реконструкции `existing_area_m2` / `existing_hot_utility_kw`).
+   * Поток (`Stream`) расширен индивидуальным вкладом $\Delta T_i$ (`dt_shift`), термическим сопротивлением загрязнений (`fouling_m2k_per_w`), ссылкой на формулу `htc_correlation_id`, зоной целостности `integrity_area_id`, методами `effective_h()`, `enthalpy_at_temp()`, `temp_at_enthalpy()` и конструктором кусочно-линейных потоков `Stream::piecewise()`.
+   * Парсер `legacy_int.rs` переведён на **истинный 212-байтный заголовок**: декодируются экономические параметры (`op_cost_hot/cold`, `h_hot/cold_util`, `t_offset`, `interest_rate`, `lang_factor`, `payback_years`), все 20 физических свойств потоков, имена `CP1251` → `UTF-8`, кусочно-линейные точки и автоматическое определение шкалы `°C`/`K`. На `1.int` точно прочитаны экономика (`300 / 30 $/кВт·год`, `2.4%`, `Lang = 1.0`, `4.5 года`) и все 12 потоков.
+2. **Пинч-анализ, утилиты и целеуказание (`pinch.rs`, `utilities.rs`, `targeting.rs`):**
+   * `pinch.rs`: поддержка индивидуальных $\Delta T_i$, классификация задач `PinchProblemKind` (`Pinched`, `ThresholdHotOnly`, `ThresholdColdOnly`, `BalancedZeroUtilities`), бисекция порогового $\Delta T_{\text{порог}}$ (`threshold_dt`), выделение **карманов рекуперации БСК** (`GccPocket`), **График движущих сил** (`DrivingForcePoint`), полные тепловые балансы и потоки каскада `heat_in`/`heat_out`.
+   * `utilities.rs` *(новый)*: авторазмещение множественных уровней утилит на БСК (`fit_utilities_to_gcc`), ступенчатые кривые UGCC, детекция **утилитных пинчей** (`UtilityPinch`) и расчёт КПД и расхода топлива печи (`evaluate_furnace` по Смиту § 5.6).
+   * `targeting.rs`: формула Бата для 1–1 и 1–2 аппаратов (`compute_area_and_shell_target`), точное число секций 1–2 по **Ахмаду–Смиту** (`shells_above/below/total` с ограничением `A_shell,max`), $\phi$-взвешенная площадь (`compute_phi_weighted_area_target`), разбиение CAPEX выше/ниже пинча, детектирование топологических скачков (`is_topological_jump`) и супертаргетинг (`sweep_dt_min_with_settings`, `optimize_dt_min_with_settings`).
+3. **Теплотехника и каталог стоимостей (`thermal.rs`, `cost_catalog.rs`):**
+   * `thermal.rs` *(новый)*: реализованы все **10 корреляций теплоотдачи HINT 2.2** (`HtcCorrelation`, `estimate_film_h`), поверочный тепловой расчёт по методике НПЗ (`verify_exchanger_thermal`: $1/U = 1/\alpha_1 + r_1 + \delta/\lambda + r_2 + 1/\alpha_2$ и запас на потери тепла) и точный расчёт $F_T$ / числа секций 1–2 (`ft_1_2_shells`, `ahmad_smith_shells_exact` — сверено с примером Смита, с. 138: `3.9 → 4 секции`).
+   * `cost_catalog.rs` *(новый)*: таблица **Lang Factor** (3 типа производств: `3.40 / 3.15 / 2.80` × 9 статей), каталог из **23 типов аппаратов** (все 22 типа HINT + пластинчатый ТО), **14 материалов** ($F_M$), **5 классов давления** ($F_P$), индексация от базы **CEPCI 1999 = `390.6`** и $\phi$-фактор Смита (`mixed_spec_phi_factor`).
+4. **Сеть ТО, граф, эксергия, реконструкция, чувствительность и отчёты (`hen.rs`, `loops.rs`, `exergy.rs`, `retrofit.rs`, `sensitivity.rs`, `report.rs`):**
+   * `hen.rs`: добавлены индивидуальные **$T$-$Q$ профили каждого ТО** (`exchanger_tq_profile`, с поддержкой нелинейных потоков), сегменты ТО на DFP (`dfp_exchanger_segments`) и проверка зон целостности (`check_integrity_area_warnings`).
+   * `loops.rs`: добавлена **Матрица передачи возмущений** (`build_disturbances_matrix`, кратчайшие направленные пути между потоками).
+   * `exergy.rs` *(новый)*: фактор Карно $\eta_c = 1 - T_0/T$, $T_{LM}$ (`log_mean_temperature_k`), расчёт эксергии сегментов (сверен с Табл. 8.2 Смита: `-5.07 МВт`), Exergy CC, Exergy GCC, Target vs Installed и таблица рационального КПД по каждому ТО.
+   * `retrofit.rs` *(новый)*: кривая «Площадь — Энергия» $A(E)$, эффективность площади $\alpha$, автовыбор метода `ConstantAlpha` / `IncrementalAlpha` (при $\alpha < 0.85$), срок окупаемости, диагностика **Сетевого пинча** и 4 структурные рекомендации.
+   * `sensitivity.rs` *(новый)*: параметрический прогон (`DtMin`, `StreamSupplyTemp`, `StreamMcp`) с расчётом эластичностей и советчик **Plus/Minus** (Смит § 6.1).
+   * `report.rs` *(новый)*: генератор структурированных 6-секционных инженерных отчётов в **HTML** и **Markdown**.
+5. **Тесты и Tauri IPC (`tests/smith_textbook.rs`, `src-tauri/src/lib.rs`):**
+   * Добавлены **7 эталонных тестов** по учебнику Смита (2000), методике НПЗ и 212-байтному парсеру `.int` — итого **23/23 теста** проходят за `< 0.1 с`, `cargo clippy --offline --workspace --tests -- -D warnings` — **0 предупреждений**.
+   * В `src-tauri/src/lib.rs` зарегистрированы **22 типизированные IPC-команды** (`list_sample_int_files`, `open_int_file`, `open_json_file`, `save_json_file`, `save_text_file`, `new_demo_workspace`, `analyze_workspace`, `sweep_dt_min_cmd`, `place_exchanger_cmd`, `update_exchanger_cmd`, `remove_exchanger_cmd`, `set_stream_split_cmd`, `apply_loop_path_shift_cmd`, `analyze_shift_cost_cmd`, `estimate_htc_cmd`, `verify_exchanger_thermal_cmd`, `get_cost_catalog_cmd`, `estimate_cost_correlation_cmd`, `analyze_retrofit_cmd`, `run_sensitivity_cmd`, `evaluate_furnace_cmd`, `generate_report_cmd`).
+
+### Фаза C — Полная пересборка фронтенда в CAD Desktop Workbench v2 (ветка `feat/ui-workstation-v2`)
+Удалены устаревшие представления прототипа v1 и с нуля собран модульный интерфейс по спецификации [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md):
+1. **Дизайн-система «Engineering Paper» (`ui/index.html`, `ui/src/index.css`):** светлая CAD-палитра по умолчанию (`#FFFFFF` / `#F8FAFC` / `#F1F5F9`) + переключатель тёмной темы (`Graphite Dark`), табличные моноширинные числа `.num`, плотные инженерные таблицы `.cad-table` и компактные контролы `.cad-input` / `.cad-btn`.
+2. **Типы и мост IPC (`ui/src/types/hint.ts`, `ui/src/api/tauriBridge.ts`):** полное 1-в-1 соответствие DTO ядра Rust и обёртки для всех 22 Tauri-команд и нативных диалогов сохранения/экспорта.
+3. **Научный векторный графический движок (`ui/src/components/charts/ScientificChart.tsx`, `EngineeringCharts.tsx`):**
+   * Единый SVG-движок с сеткой, «красивыми» делениями осей, заштрихованными зонами/полигонами, референсными линиями пинча, интерактивным перекрестием и экспортом **SVG / CSV**.
+   * **8 инженерных диаграмм:** `CompositeCurvesView` (+ диаграмма сравнения тепла Kemper), `GccView` (+ изумрудные карманы рекуперации, таблица подгонки утилит и калькулятор печи), `CascadeView` (вертикальный тепловой каскад + таблица PTA), `DfpView` (DFP + наложенные отрезки установленных ТО), `SuperTargetView` (4-панельный оптимизатор $\Delta T_{\min}$ с отметками топологических скачков), `ExergyView` (Exergy CC, Exergy GCC, таблица КПД по ТО), `RetrofitView` (кривая $A(E)$, эффективность $\alpha$, окупаемость, Сетевой пинч и 4 модификации), `SensitivityView` (параметрический расчёт, подсказки Plus/Minus и Матрица возмущений).
+4. **Интерактивная Grid Diagram (`ui/src/components/grid/GridDiagramCanvas.tsx`):**
+   * Инструменты `Выбор / Соединить ТО / Сплит`, переключение раскладки (`По пинчу` / `В масштабе T`), шины утилит (`Shift+M`), визуальные параллельные ветви сплитов.
+   * Прямое соединение потоков кликом на холсте с живыми бейджами реализуемости `✓ CP OK` / `⚠ CP`, всплывающим `QuickPlacePopover`, ползунком сплита, встроенной панелью сдвига нагрузки по выделенной петле/пути (`LoopShiftBar`), зумом и экспортом SVG.
+5. **Панели рабочей станции и 6 инженерных мастеров (`dock/ProjectExplorer.tsx`, `dock/InspectorPanel.tsx`, `dock/BottomDock.tsx`, `modals/WorkstationModals.tsx`, `App.tsx`):**
+   * **Desktop Workbench Shell (`App.tsx`):** верхнее меню (`Файл | Правка | Вид | Потоки | Теплообменники | Диаграммы | Справка`), тулбар с быстрым выбором `.int`, стеком **Undo/Redo** (до 40 шагов), вводом $\Delta T_{\min}$ и кнопкой **«Оптимум»**, режимом **Split View** (2 синхронизированные вкладки рядом, например `Сетка ТО` + `СК`/`БСК`/`DFP`), сворачиваемыми доками с изменением высоты нижней панели, строкой состояния (пинч, $Q_H/Q_C$, число ТО, площадь, штраф RPA) и горячими клавишами (`Ctrl+Z/Y/S/O/T/M/E`, `Shift+C/G/M`, `Esc`).
+   * **Правый инспектор (`InspectorPanel.tsx`):** для выбранного ТО — параметры + встроенный график **$T$-$Q$ профиля с пинч-полосой** и запуск поверочного расчёта; для потока — редактор линейных и кусочно-линейных `(T, H)` точек + кнопки мастеров `h`, стоимости и сплита; для проекта — экономика и параметры 1–2 корпусов.
+   * **Нижний док (`BottomDock.tsx`):** 6 вкладок (`Потоки` со вставкой из буфера Excel/TSV, `Теплообменники`, `Утилиты`, `Диагностика`, `Остающаяся задача RPA`, `Петли, Пути и NAM` с экспортом `.dat`).
+   * **6 модальных окон (`WorkstationModals.tsx`):** Мастер коэффициента `h` (10 формул + 20 физсвойств), Поверочный тепловой расчёт НПЗ, Мастер стоимости (22 типа ТО, CEPCI) + таблица Lang Factor, Помощник реализуемости PDM (установка ТО в 1 клик), Зоны целостности (`Integrity Areas`), Генератор отчётов HTML/Markdown с предпросмотром.
+
+### Верификация и сборка автономного `hinttoR.exe` v2
+* `pnpm --dir ui typecheck`: **0 ошибок** (`tsc --noEmit`).
+* `pnpm --dir ui build`: **1641 модуль, 0 ошибок** (`ui/dist/assets/index-BdVncP-u.js` 412.75 КБ, `index-BxPZoiM7.css` 21.54 КБ).
+* `cargo test --offline --workspace`: **23/23 теста PASS** (13 unit + 3 `sample_int_files` + 7 `smith_textbook`).
+* `cargo clippy --offline --workspace --tests -- -D warnings`: **0 предупреждений**.
+* `cargo build --offline --release -p hinttor-app --features custom-protocol`: собран и скопирован в корень проекта **`hinttoR.exe` (`10 690 560 байт`, `10.2 МБ`)**. Проверено бинарно: содержит встроенный бандл `index-BdVncP-u.js` / `index-BxPZoiM7.css` и собран без `cfg(dev)` (запускается автономно без локального dev-сервера).
+
+### Ребрендинг: `hinttoR` → `Hitori` и минималистичный логотип
+* Проект и GitHub-репозиторий переименованы из `hinttoR` в **`Hitori`** (`https://github.com/Shyrokow/hitori`, публичный репозиторий).
+* Создан минималистичный векторный логотип [docs/assets/logo.svg](docs/assets/logo.svg) (и [ui/public/logo.svg](ui/public/logo.svg)) — геометрическая буква **H** из красного горячего потока, синего холодного потока и янтарной перемычки с узлом пинч-точки; сгенерированы многоразмерные иконки `src-tauri/icons/icon.png` (256×256) и `src-tauri/icons/icon.ico` (16–256 px).
+* Обновлены `src-tauri` (`hitori-app` / `com.shyrokow.hitori`), UI (`Hitori v2.0`, иконка в верхнем меню, сохранение `.hitori.json` с обратной совместимостью `.hint.json`), HTML/Markdown-отчёты и вся документация; собран автономный **`Hitori.exe`**.
+
+### Следующие шаги (открытый бэклог)
+* [ ] Точечная сверка 5 таблиц/функций оригинала в Ghidra (таблица стоимости 22 типов ТО, `CCambiador::Serialize`, экспорт обратно в `.int` v22).
+* [ ] Оптимизация производительности и UI по итогам пользовательского тестирования `hinttoR.exe` v2.
+* [ ] *(Отложено)* Фаза E: `crates/hint-ai` — ИИ-ассистент через tool-calling к `hint-core`.

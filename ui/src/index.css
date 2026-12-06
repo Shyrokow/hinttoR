@@ -1,0 +1,196 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-chrome: #f1f5f9;
+  --bg-panel: #f8fafc;
+  --bg-header: #e2e8f0;
+  --bg-paper: #ffffff;
+  --bg-hover: #e2e8f0;
+  --bg-selected: #dbeafe;
+  --bg-input: #ffffff;
+  --border: #cbd5e1;
+  --border-subtle: #e2e8f0;
+  --text-main: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --hot: #dc2626;
+  --hot-soft: #fef2f2;
+  --cold: #2563eb;
+  --cold-soft: #eff6ff;
+  --recovery: #059669;
+  --recovery-soft: #ecfdf5;
+  --pinch: #d97706;
+  --pinch-soft: rgba(245, 158, 11, 0.14);
+  --util-pinch: #7c3aed;
+  --danger: #b91c1c;
+  --grid-major: #e2e8f0;
+  --grid-minor: #f1f5f9;
+  --axis: #334155;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-chrome: #0f172a;
+  --bg-panel: #131c2e;
+  --bg-header: #1e293b;
+  --bg-paper: #0b1120;
+  --bg-hover: #1e293b;
+  --bg-selected: rgba(37, 99, 235, 0.25);
+  --bg-input: #0f172a;
+  --border: #334155;
+  --border-subtle: #1e293b;
+  --text-main: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --hot: #f87171;
+  --hot-soft: rgba(239, 68, 68, 0.14);
+  --cold: #60a5fa;
+  --cold-soft: rgba(59, 130, 246, 0.14);
+  --recovery: #34d399;
+  --recovery-soft: rgba(16, 185, 129, 0.14);
+  --pinch: #fbbf24;
+  --pinch-soft: rgba(251, 191, 36, 0.14);
+  --util-pinch: #a78bfa;
+  --danger: #ef4444;
+  --grid-major: #1e293b;
+  --grid-minor: #141e33;
+  --axis: #94a3b8;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100vw;
+  height: 100vh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-chrome);
+  color: var(--text-main);
+  font-family: Inter, "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  font-size: 12px;
+  line-height: 1.35;
+  user-select: none;
+}
+
+input,
+textarea,
+select,
+.selectable {
+  user-select: text;
+}
+
+.num {
+  font-family: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp compact CAD inputs */
+.cad-input {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+  border-radius: 3px;
+  padding: 2px 6px;
+  font-size: 12px;
+  outline: none;
+}
+.cad-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.cad-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg-paper);
+  color: var(--text-main);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.1s, border-color 0.1s;
+  white-space: nowrap;
+}
+.cad-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.cad-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.cad-btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+.cad-btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+.cad-btn-active {
+  background: var(--bg-selected);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Compact high-density engineering tables */
+.cad-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+.cad-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg-header);
+  color: var(--text-secondary);
+  font-weight: 600;
+  text-align: left;
+  padding: 4px 7px;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+.cad-table td {
+  padding: 3px 7px;
+  border-bottom: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+.cad-table tbody tr:hover {
+  background: var(--bg-hover);
+}
+.cad-table tbody tr.selected {
+  background: var(--bg-selected);
+}
+
+/* Slim CAD scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}

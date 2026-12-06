@@ -1,0 +1,64 @@
+# Dev Runbook — `Hitori` (ранее `hinttoR`)
+
+Краткая шпаргалка для быстрого старта локального окружения (после перезапуска ПК, нового чата или `/compact`).
+
+---
+
+## 1. Обновление `PATH` в новой PowerShell-сессии (Windows)
+Если `rustc`, `cargo`, `node`, `git` или `java` не находятся в новой сессии:
+```powershell
+$env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+```
+
+## 2. Установленные инструменты (проверено)
+* **Rust:** `rustc 1.100.1` / `cargo 1.100.1` (`%USERPROFILE%\.cargo\bin`)
+* **MSVC Build Tools 2022:** `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools` (компонент `VCTools`, линковщик `link.exe`)
+* **OpenJDK 21:** Eclipse Temurin 21 (для Ghidra)
+* **Node.js:** `v26.14.0`
+* **Python:** `3.12.10`
+* **Git:** `2.56.1` + **GitHub CLI (`gh`)** (аккаунт `Shyrokow`)
+
+---
+
+## 3. Сборка, тесты, линтер и запуск Tauri v2
+
+### Сборка автономного `Hitori.exe` в корень проекта (двойной клик без dev-сервера)
+```powershell
+pnpm --dir ui build
+cargo build --release -p hitori-app --features custom-protocol
+Copy-Item target\release\hitori-app.exe Hitori.exe -Force
+```
+
+### Запуск десктопного приложения (dev-режим с hot-reload)
+В обычном терминале Windows (из корня проекта):
+```cmd
+cd /d C:\Users\Stefan\Desktop\Projects\hinttoR
+.\ui\node_modules\.bin\tauri.cmd dev
+```
+
+### Проверка фронтенда (`ui/`)
+```powershell
+pnpm --dir ui typecheck
+pnpm --dir ui build
+```
+
+### Проверка Rust (`hint-core` + `src-tauri`)
+В обычном терминале Windows:
+```powershell
+cargo test --workspace -- --nocapture
+cargo clippy --workspace --tests -- -D warnings
+```
+
+В песочнице / среде, где `rustc` не видит MSVC через COM-поиск, запускать с подключением `vcvars64.bat`:
+```cmd
+cmd /c "call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul && "%USERPROFILE%\.cargo\bin\cargo.exe" test --offline --workspace && "%USERPROFILE%\.cargo\bin\cargo.exe" clippy --offline --workspace --tests -- -D warnings"
+```
+
+---
+
+## 4. Важные правила проекта
+* **Секреты и приватные файлы:** `.env`, API-ключи (Gemini/OpenAI/OpenAlex), оригинальная папка `Hint/` и учебные/рабочие `.int`-файлы исключены в `.gitignore` и **никогда** не попадают в GitHub.
+* **Точность расчётов:** все формулы сверяются через Golden-тесты (на базе оригинального HINT 2.2) и точечный анализ в Ghidra.
+* **Документация:** после каждого значимого этапа обновлять `DEVLOG.md`, `README.md` и соответствующие спецификации в `docs/`.
+* **Ветки и коммиты:** не пушить фичи напрямую в `main`, использовать префиксы веток и Conventional Commits по областям (`core`, `parser`, `ai`, `tauri`, `ui`) — см. [docs/GIT_WORKFLOW.md](GIT_WORKFLOW.md).
+* **Сетевые команды на Windows:** `git push`, `gh`, `winget`, `pnpm install/add` выполнять вне sandbox (`BypassSandbox: true`); внутри обычного терминала пользователя нет локального прокси агентской оболочки.

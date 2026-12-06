@@ -1,0 +1,219 @@
+//! Modern JSON project document (`.hint.json` v2) combining streams, utilities, splits,
+//! heat exchangers, Integrity Areas, shell/exergy/retrofit settings, and economic settings.
+
+use std::fs;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::hen::{HeatExchanger, HeatExchangerNetwork, StreamSplit, Utility};
+use crate::model::{IntegrityArea, Project};
+use crate::targeting::CostModel;
+
+/// Configuration for 1-2 shell-and-tube targeting, exergy ambient temperature, and retrofit analysis.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AnalysisSettings {
+    /// Whether to include 1-2 shell-and-tube `F_T` & Ahmad-Smith shell count targeting.
+    pub use_1_2_shells: bool,
+    /// `X_P` safety factor for 1-2 shell targeting (Smith 2000: `0.9` corresponds to `F_T > 0.75`).
+    pub x_p: f64,
+    /// Maximum single shell area `A_shell,max` (`m²`) before splitting into extra shells.
+    pub max_shell_area: f64,
+    /// Evaluate capital cost target separately Above and Below Pinch (`PinchTech p. 21`) vs unified (`Smith 4.37`).
+    pub split_capex_above_below: bool,
+    /// Ambient temperature `T_0` in Kelvin for Exergy analysis (default `298.15 K` = 25°C).
+    pub t_ambient_k: f64,
+    /// Optional existing plant heat transfer area (`m²`) for Retrofit targeting (α efficiency).
+    pub existing_area_m2: Option<f64>,
+    /// Optional existing plant hot utility consumption (`kW`) for Retrofit targeting.
+    pub existing_hot_utility_kw: Option<f64>,
+}
+
+impl Default for AnalysisSettings {
+    fn default() -> Self {
+        Self {
+            use_1_2_shells: true,
+            x_p: 0.9,
+            max_shell_area: 500.0,
+            split_capex_above_below: false,
+            t_ambient_k: 298.15,
+            existing_area_m2: None,
+            existing_hot_utility_kw: None,
+        }
+    }
+}
+
+/// Serializable full workspace state saved in `.hint.json` and exchanged with Tauri UI.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceDocument {
+    pub title: String,
+    pub project: Project,
+    pub utilities: Vec<Utility>,
+    pub splits: Vec<StreamSplit>,
+    pub exchangers: Vec<HeatExchanger>,
+    pub cost_model: CostModel,
+    /// Optional plant zones (`Integrity Areas`) grouping streams.
+    #[serde(default)]
+    pub integrity_areas: Vec<IntegrityArea>,
+    /// If non-empty, restricts pinch/targeting calculations to streams in these Integrity Areas.
+    #[serde(default)]
+    pub active_integrity_area_ids: Vec<usize>,
+    /// Shell targeting, Exergy, and Retrofit parameters.
+    #[serde(default)]
+    pub settings: AnalysisSettings,
+}
+
+impl WorkspaceDocument {
+    /// Creates a new document from an imported legacy `.int` `Project`,
+    /// preserving decoded HINT economics (utility prices, Lang factor, interest rate, payback time).
+    pub fn from_project(title: impl Into<String>, project: Project) -> Self {
+        let max_t = project
+            .streams
+            .iter()
+            .map(|s| s.t_supply().max(s.t_target()))
+            .fold(100.0_f64, f64::max);
+        let min_t = project
+            .streams
+            .iter()
+            .map(|s| s.t_supply().min(s.t_target()))
+            .fold(25.0_f64, f64::min);
+
+        let econ = project.economics;
+        let hu_offset = econ.t_hot_util_offset.max(project.dt_min + 5.0);
+        let hu_t = (max_t + hu_offset).ceil();
+        let cu_in = (min_t - project.dt_min - 10.0).min(20.0).floor();
+        let cu_out = (cu_in + 10.0)
+            .min(min_t - project.dt_min.min(5.0))
+            .max(cu_in);
+
+        let mut hot_util = Utility::hot(
+            1,
+            "Горячая утилита (Пар ВД)",
+            hu_t,
+            hu_t,
+            econ.h_hot_util,
+            econ.op_cost_hot,
+        );
+        hot_util.cost = project.default_cost_1;
+
+        let mut cold_util = Utility::cold(
+            2,
+            "Холодная утилита (Вода охл.)",
+            cu_in,
+            cu_out,
+            econ.h_cold_util,
+            econ.op_cost_cold,
+        );
+        cold_util.cost = project.default_cost_2;
+
+        let utilities = vec![hot_util, cold_util];
+
+        let cost_model = CostModel {
+            exchanger_cost: project.default_cost_1,
+            interest_rate: econ.interest_rate,
+            lifetime_years: econ.payback_years,
+            lang_factor: econ.lang_factor,
+            hot_utility: Some(crate::targeting::UtilitySpec {
+                t_supply: hu_t,
+                t_target: hu_t,
+                h: econ.h_hot_util,
+                unit_cost: econ.op_cost_hot,
+            }),
+            cold_utility: Some(crate::targeting::UtilitySpec {
+                t_supply: cu_in,
+                t_target: cu_out,
+                h: econ.h_cold_util,
+                unit_cost: econ.op_cost_cold,
+            }),
+        };
+
+        Self {
+            title: title.into(),
+            project,
+            utilities,
+            splits: Vec::new(),
+            exchangers: Vec::new(),
+            cost_model,
+            integrity_areas: Vec::new(),
+            active_integrity_area_ids: Vec::new(),
+            settings: AnalysisSettings::default(),
+        }
+    }
+
+    /// Returns the slice/filtered vector of streams active under the selected Integrity Areas.
+    pub fn active_streams(&self) -> Vec<crate::model::Stream> {
+        if self.active_integrity_area_ids.is_empty() {
+            return self.project.streams.clone();
+        }
+        let mut allowed = std::collections::HashSet::new();
+        for area in &self.integrity_areas {
+            if self.active_integrity_area_ids.contains(&area.id) {
+                for &sid in &area.stream_ids {
+                    allowed.insert(sid);
+                }
+            }
+        }
+        for s in &self.project.streams {
+            if let Some(aid) = s.integrity_area_id
+                && self.active_integrity_area_ids.contains(&aid)
+            {
+                allowed.insert(s.id);
+            }
+        }
+        self.project
+            .streams
+            .iter()
+            .filter(|s| allowed.contains(&s.id))
+            .cloned()
+            .collect()
+    }
+
+    /// Reconstructs a `HeatExchangerNetwork` engine instance from this document.
+    pub fn to_hen(&self) -> HeatExchangerNetwork {
+        let mut hen = HeatExchangerNetwork::new(self.project.streams.clone(), self.project.dt_min);
+        for u in &self.utilities {
+            hen.add_utility(u.clone());
+        }
+        for sp in &self.splits {
+            let _ = hen.set_split(sp.clone());
+        }
+        for hx in &self.exchangers {
+            let _ = hen.add_exchanger_explicit(
+                hx.name.clone(),
+                hx.hot,
+                hx.cold,
+                hx.duty,
+                hx.t_hot_in,
+                hx.t_hot_out,
+                hx.t_cold_in,
+                hx.t_cold_out,
+                hx.shells,
+            );
+            if let Some(last) = hen.exchangers.last_mut() {
+                last.id = hx.id;
+                last.cost_override = hx.cost_override;
+            }
+        }
+        hen
+    }
+
+    /// Updates this document's HEN state (utilities, splits, exchangers) from a modified `HeatExchangerNetwork`.
+    pub fn sync_from_hen(&mut self, hen: &HeatExchangerNetwork) {
+        self.project.dt_min = hen.dt_min;
+        self.project.streams = hen.streams.clone();
+        self.utilities = hen.utilities.clone();
+        self.splits = hen.splits.clone();
+        self.exchangers = hen.exchangers.clone();
+    }
+
+    pub fn save_json(&self, path: impl AsRef<Path>) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        fs::write(path, json).map_err(|e| e.to_string())
+    }
+
+    pub fn load_json(path: impl AsRef<Path>) -> Result<Self, String> {
+        let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        serde_json::from_str(&raw).map_err(|e| e.to_string())
+    }
+}
