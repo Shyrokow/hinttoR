@@ -39,4 +39,6 @@
   * `Ректификация Быка` (4 потока, $\Delta T_{\min}=10$): $Q_{H,\min}=78.79$ кВт, $Q_{C,\min}=43.38$ кВт, $T^*_{\text{pinch}}=30.0$ ($35.0 / 25.0$).
 * [x] Сверить `1.int` со скриншотом Grid Diagram из оригинального HINT 2.2 и аналитическим балансом: все 12 потоков, пинч `60.0 | 41.5`, $Q_{H,\min} = 1811.263$ кВт и $Q_{C,\min} = 1810.266$ кВт совпали на 100% — закреплено как Golden-тест (`golden_test_1_int_matches_hint_2_2_screenshot_and_exact_balance`).
 * [x] Ветка `feat/area-cost-targeting`: реализованы **Area Target** (Bath Formula с поддержкой фазовых переходов и сбалансированных кривых с утилитами), **$N_{\min}$** (Above / Below / MER / Overall), **Cost Target** (CAPEX / OPEX / TAC, аннуитет, Lang Factor), **свипы и оптимизация $\Delta T_{\min}$**, а также **Pinch Feasibility** (проверка критериев числа потоков и $CP$ выше и ниже пинча). Все 8 тестов и `cargo clippy --tests -- -D warnings` проходят чисто.
-* [ ] Следующий этап: поднять **каркас Tauri v2 + React/TS (MVP UI)** (или сначала создать репозиторий на GitHub и запушить `main`/`dev`) + позже сверить табличные формулы стоимости в `Ghidra`.
+* [x] Добавлены [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md) и [docs/DEV_RUNBOOK.md](docs/DEV_RUNBOOK.md) (единый стандарт веток, коммитов и шпаргалка окружения, перенесённые и адаптированные из проекта `site`).
+* [ ] Создать приватный репозиторий GitHub `Shyrokow/hinttoR` и запушить `main` и `dev`.
+* [ ] Следующий этап: поднять **каркас Tauri v2 + React/TS (MVP UI)** + позже сверить табличные формулы стоимости в `Ghidra`.

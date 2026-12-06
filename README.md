@@ -12,6 +12,8 @@
 
 ## Документация проекта
 * [DEVLOG.md](DEVLOG.md) — хронологический дневник разработки (решения, находки, прогресс).
+* [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md) — правила веток (`feat/core-...`, `feat/ui-...`, `feat/ai-...`), Conventional Commits и чек-лист перед `git push`.
+* [docs/DEV_RUNBOOK.md](docs/DEV_RUNBOOK.md) — шпаргалка быстрого запуска сборки, тестов и правил окружения.
 * [docs/FEATURE_MAP.md](docs/FEATURE_MAP.md) — полная карта функционала и UI оригинального `IntEn.exe` (11 меню, 87 диалогов).
 * [docs/INT_FORMAT.md](docs/INT_FORMAT.md) — спецификация бинарного формата файлов `.int`.
 * [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — архитектура `hint-core` / `hint-ai` / `Tauri v2` и дорожная карта.
