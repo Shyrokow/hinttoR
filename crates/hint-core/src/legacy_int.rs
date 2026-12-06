@@ -234,10 +234,10 @@ pub fn parse_int_bytes(data: &[u8]) -> Result<Project, IntParseError> {
     let mut diagram_font = "Arial".to_string();
     if r.remaining() >= 17 {
         r.pos += 16;
-        if let Ok(font_name) = r.read_mfc_cstring() {
-            if !font_name.is_empty() {
-                diagram_font = font_name;
-            }
+        if let Ok(font_name) = r.read_mfc_cstring()
+            && !font_name.is_empty()
+        {
+            diagram_font = font_name;
         }
     }
 
