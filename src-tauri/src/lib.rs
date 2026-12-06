@@ -1,38 +1,65 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use hint_core::document::WorkspaceDocument;
+use hint_core::cost_catalog::{
+    equipment_catalog, estimate_cost_correlation, lang_factor_breakdown, material_catalog,
+    pressure_catalog, EquipmentTypeEntry, LangFactorBreakdown, LangProcessType,
+    MaterialFactorEntry, PressureFactorEntry, CEPCI_1999_BASE,
+};
+use hint_core::document::{AnalysisSettings, WorkspaceDocument};
+use hint_core::exergy::{analyze_exergy, ExergyAnalysisResult};
 use hint_core::feasibility::{analyze_feasibility, FeasibilityReport};
 use hint_core::hen::{
-    ExchangerSide, ExchangerSpec, NetworkEvaluation, RemainingProblemResult, StreamSplit,
+    DfpExchangerSegment, ExchangerProfilePoint, ExchangerSide, ExchangerSpec, HeatExchanger,
+    NetworkEvaluation, RemainingProblemResult, StreamSplit, Utility,
 };
 use hint_core::legacy_int::load_int_file;
 use hint_core::loops::{
-    analyze_shift_cost, apply_shift, build_maximum_tree, build_nam, find_loops, find_paths,
-    HeatLoadLoop, HeatLoadPath, MaximumTree, NodeAdjacencyMatrix, ShiftCostPoint, ShiftStep,
+    analyze_shift_cost, apply_shift, build_disturbances_matrix, build_maximum_tree, build_nam,
+    find_loops, find_paths, DisturbancesMatrix, HeatLoadLoop, HeatLoadPath, MaximumTree,
+    NodeAdjacencyMatrix, ShiftCostPoint, ShiftStep,
 };
-use hint_core::model::Stream;
+use hint_core::model::{CostCorrelation, PhysicalProperties, Stream};
 use hint_core::pinch::{analyze_pinch, PinchResult};
+use hint_core::report::{generate_html_report, generate_markdown_report, ReportSections};
+use hint_core::retrofit::{analyze_retrofit, RetrofitAnalysisResult};
+use hint_core::sensitivity::{
+    analyze_plus_minus, run_sensitivity, PlusMinusHint, SensitivityParameter, SensitivityResult,
+};
 use hint_core::targeting::{
-    compute_area_target, evaluate_targets, optimize_dt_min, sweep_dt_min, AreaTargetResult,
-    CostModel, TargetSummary,
+    compute_area_and_shell_target, evaluate_targets_with_settings, optimize_dt_min_with_settings,
+    sweep_dt_min_with_settings, AreaTargetResult, CostModel, TargetSummary,
+};
+use hint_core::thermal::{
+    estimate_film_h, verify_exchanger_thermal, HtcCorrelation, HtcEstimate,
+    ThermalVerificationInput, ThermalVerificationResult,
+};
+use hint_core::utilities::{
+    evaluate_furnace, fit_utilities_to_gcc, FurnaceEvaluation, UtilityPlacementResult,
 };
 use serde::{Deserialize, Serialize};
 
-/// Complete computed analysis snapshot sent to the React frontend in a single IPC call.
+/// Complete computed analysis snapshot sent to the Desktop Workbench frontend in a single IPC call.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkspaceAnalysis {
     pub document: WorkspaceDocument,
     pub pinch: PinchResult,
     pub targets: TargetSummary,
     pub process_area: AreaTargetResult,
+    pub utility_placement: UtilityPlacementResult,
     pub feasibility: FeasibilityReport,
     pub hen_eval: NetworkEvaluation,
+    pub dfp_exchangers: Vec<DfpExchangerSegment>,
+    pub exchanger_profiles: HashMap<usize, Vec<ExchangerProfilePoint>>,
     pub remaining_problem: RemainingProblemResult,
     pub nam: NodeAdjacencyMatrix,
     pub nam_dat: String,
     pub max_tree: MaximumTree,
     pub loops: Vec<HeatLoadLoop>,
     pub paths: Vec<HeatLoadPath>,
+    pub disturbances: DisturbancesMatrix,
+    pub exergy: ExergyAnalysisResult,
+    pub plus_minus_hints: Vec<PlusMinusHint>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,46 +88,98 @@ pub struct PlaceExchangerRequest {
     pub mode: PlacementMode,
     pub hot: ExchangerSide,
     pub cold: ExchangerSide,
-    /// Anchor temperature on hot side (outlet for AbovePinch, inlet for BelowPinch/FromInlets).
     pub t_hot_anchor: Option<f64>,
-    /// Anchor temperature on cold side (inlet for AbovePinch/FromInlets, outlet for BelowPinch).
     pub t_cold_anchor: Option<f64>,
     pub spec: ExchangerSpec,
     pub shells: u32,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct CostCatalogResponse {
+    pub cepci_base: f64,
+    pub equipment: Vec<EquipmentTypeEntry>,
+    pub materials: Vec<MaterialFactorEntry>,
+    pub pressures: Vec<PressureFactorEntry>,
+    pub lang_fluids: LangFactorBreakdown,
+    pub lang_fluids_solids: LangFactorBreakdown,
+    pub lang_solids: LangFactorBreakdown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GeneratedReport {
+    pub html: String,
+    pub markdown: String,
+}
+
 fn compute_analysis(document: WorkspaceDocument) -> WorkspaceAnalysis {
-    let pinch = analyze_pinch(&document.project.streams, document.project.dt_min);
-    let targets = evaluate_targets(
-        &document.project.streams,
+    let active_streams = document.active_streams();
+    let pinch = analyze_pinch(&active_streams, document.project.dt_min);
+    let targets = evaluate_targets_with_settings(
+        &active_streams,
         document.project.dt_min,
         &document.cost_model,
+        &document.settings,
     );
-    let process_area = compute_area_target(&document.project.streams, &pinch, None, None);
-    let feasibility = analyze_feasibility(&document.project.streams, &pinch);
+    let process_area = compute_area_and_shell_target(
+        &active_streams,
+        &pinch,
+        None,
+        None,
+        document.settings.x_p,
+        document.settings.max_shell_area,
+        None,
+    );
+    let utility_placement = fit_utilities_to_gcc(&pinch, &document.utilities);
+    let feasibility = analyze_feasibility(&active_streams, &pinch);
 
     let hen = document.to_hen();
-    let hen_eval = hen.evaluate(&document.cost_model);
+    let mut hen_eval = hen.evaluate(&document.cost_model);
+    let area_warnings = hen.check_integrity_area_warnings(&document.integrity_areas);
+    hen_eval.issues.extend(area_warnings);
+
+    let dfp_exchangers = hen.dfp_exchanger_segments();
+    let mut exchanger_profiles = HashMap::with_capacity(hen.exchangers.len());
+    for hx in &hen.exchangers {
+        exchanger_profiles.insert(hx.id, hen.exchanger_tq_profile(hx.id, 16));
+    }
+
     let remaining_problem = hen.remaining_problem_analysis(&document.cost_model);
     let nam = build_nam(&hen);
     let nam_dat = nam.to_dat_string();
     let max_tree = build_maximum_tree(&hen);
     let loops = find_loops(&hen);
     let paths = find_paths(&hen);
+    let disturbances = build_disturbances_matrix(&hen);
+    let exergy = analyze_exergy(
+        &active_streams,
+        &pinch,
+        &document.cost_model,
+        &hen,
+        &hen_eval,
+        document.project.temperature_scale,
+        document.settings.t_ambient_k,
+    );
+    let plus_minus_hints = analyze_plus_minus(&active_streams, &pinch);
 
     WorkspaceAnalysis {
         document,
         pinch,
         targets,
         process_area,
+        utility_placement,
         feasibility,
         hen_eval,
+        dfp_exchangers,
+        exchanger_profiles,
         remaining_problem,
         nam,
         nam_dat,
         max_tree,
         loops,
         paths,
+        disturbances,
+        exergy,
+        plus_minus_hints,
     }
 }
 
@@ -152,7 +231,7 @@ fn open_int_file(path: String) -> Result<WorkspaceAnalysis, String> {
     let title = p
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "Imported Project".to_string());
+        .unwrap_or_else(|| "Импортированный проект".to_string());
     let doc = WorkspaceDocument::from_project(title, project);
     Ok(compute_analysis(doc))
 }
@@ -169,18 +248,28 @@ fn save_json_file(path: String, document: WorkspaceDocument) -> Result<(), Strin
 }
 
 #[tauri::command]
+fn save_text_file(path: String, content: String) -> Result<(), String> {
+    std::fs::write(path, content).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn new_demo_workspace() -> WorkspaceAnalysis {
     let mut project = hint_core::model::Project {
         dt_min: 10.0,
         ..Default::default()
     };
     project.streams = vec![
-        Stream::linear(1, "Горячий поток H1", 180.0, 80.0, -200.0),
-        Stream::linear(2, "Горячий поток H2", 150.0, 40.0, -440.0),
-        Stream::linear(3, "Холодный поток C1", 60.0, 180.0, 360.0),
-        Stream::linear(4, "Холодный поток C2", 30.0, 130.0, 260.0),
+        Stream::linear(1, "Горячий поток H1 (продукт)", 180.0, 80.0, -200.0),
+        Stream::linear(2, "Горячий поток H2 (кубовый)", 150.0, 40.0, -440.0),
+        Stream::linear(3, "Холодный поток C1 (сырьё)", 60.0, 180.0, 360.0),
+        Stream::linear(4, "Холодный поток C2 (питание)", 30.0, 130.0, 260.0),
     ];
-    let doc = WorkspaceDocument::from_project("Демо-проект (Linnhoff 4-stream)", project);
+    let mut doc = WorkspaceDocument::from_project("Демо-проект (Linnhoff 4-stream)", project);
+    doc.utilities = vec![
+        Utility::hot(1, "Пар СД (170°C)", 170.0, 170.0, 2.0, 65.0),
+        Utility::hot(2, "Пар ВД (220°C)", 220.0, 220.0, 2.0, 110.0),
+        Utility::cold(3, "Оборотная вода (15→25°C)", 15.0, 25.0, 2.0, 15.0),
+    ];
     compute_analysis(doc)
 }
 
@@ -196,9 +285,11 @@ fn sweep_dt_min_cmd(
     dt_end: f64,
     steps: usize,
     cost_model: CostModel,
+    settings: Option<AnalysisSettings>,
 ) -> DtMinSweepResponse {
-    let points = sweep_dt_min(&streams, dt_start, dt_end, steps, &cost_model);
-    let optimum = optimize_dt_min(&streams, dt_start, dt_end, &cost_model);
+    let cfg = settings.unwrap_or_default();
+    let points = sweep_dt_min_with_settings(&streams, dt_start, dt_end, steps, &cost_model, &cfg);
+    let optimum = optimize_dt_min_with_settings(&streams, dt_start, dt_end, &cost_model, &cfg);
     DtMinSweepResponse { points, optimum }
 }
 
@@ -239,6 +330,23 @@ fn place_exchanger_cmd(
     }
     document.sync_from_hen(&hen);
     Ok(compute_analysis(document))
+}
+
+#[tauri::command]
+fn update_exchanger_cmd(
+    mut document: WorkspaceDocument,
+    exchanger: HeatExchanger,
+) -> Result<WorkspaceAnalysis, String> {
+    if let Some(slot) = document
+        .exchangers
+        .iter_mut()
+        .find(|e| e.id == exchanger.id)
+    {
+        *slot = exchanger;
+        Ok(compute_analysis(document))
+    } else {
+        Err(format!("Теплообменник #{} не найден", exchanger.id))
+    }
 }
 
 #[tauri::command]
@@ -300,6 +408,129 @@ fn analyze_shift_cost_cmd(
     )
 }
 
+#[tauri::command]
+fn estimate_htc_cmd(
+    correlation_idx: usize,
+    props: PhysicalProperties,
+) -> Result<HtcEstimate, String> {
+    let corr = HtcCorrelation::from_index(correlation_idx)
+        .ok_or_else(|| format!("Неизвестный индекс корреляции: {correlation_idx}"))?;
+    estimate_film_h(corr, &props)
+}
+
+#[tauri::command]
+fn verify_exchanger_thermal_cmd(
+    input: ThermalVerificationInput,
+) -> Result<ThermalVerificationResult, String> {
+    verify_exchanger_thermal(&input)
+}
+
+#[tauri::command]
+fn get_cost_catalog_cmd() -> CostCatalogResponse {
+    CostCatalogResponse {
+        cepci_base: CEPCI_1999_BASE,
+        equipment: equipment_catalog(),
+        materials: material_catalog(),
+        pressures: pressure_catalog(),
+        lang_fluids: lang_factor_breakdown(LangProcessType::Fluids),
+        lang_fluids_solids: lang_factor_breakdown(LangProcessType::FluidsSolids),
+        lang_solids: lang_factor_breakdown(LangProcessType::Solids),
+    }
+}
+
+#[tauri::command]
+fn estimate_cost_correlation_cmd(
+    equipment_id: String,
+    material_id: String,
+    pressure_id: String,
+    cepci_current: f64,
+) -> Result<CostCorrelation, String> {
+    estimate_cost_correlation(&equipment_id, &material_id, &pressure_id, cepci_current)
+}
+
+#[tauri::command]
+fn analyze_retrofit_cmd(document: WorkspaceDocument) -> RetrofitAnalysisResult {
+    let active_streams = document.active_streams();
+    let hen = document.to_hen();
+    let hen_eval = hen.evaluate(&document.cost_model);
+    analyze_retrofit(
+        &active_streams,
+        &document.cost_model,
+        &document.settings,
+        &hen,
+        &hen_eval,
+    )
+}
+
+#[tauri::command]
+fn run_sensitivity_cmd(
+    document: WorkspaceDocument,
+    parameter: SensitivityParameter,
+    min_val: f64,
+    max_val: f64,
+    num_points: usize,
+) -> Result<SensitivityResult, String> {
+    let active_streams = document.active_streams();
+    run_sensitivity(
+        &active_streams,
+        document.project.dt_min,
+        &document.cost_model,
+        &document.settings,
+        parameter,
+        min_val,
+        max_val,
+        num_points,
+    )
+}
+
+#[tauri::command]
+fn evaluate_furnace_cmd(
+    q_hot_min: f64,
+    t_adiabatic: f64,
+    t_acid_dew: f64,
+    t_pinch_shifted: f64,
+    dt_shift_fg: f64,
+    t_ambient: f64,
+) -> Result<FurnaceEvaluation, String> {
+    evaluate_furnace(
+        q_hot_min,
+        t_adiabatic,
+        t_acid_dew,
+        t_pinch_shifted,
+        dt_shift_fg,
+        t_ambient,
+    )
+}
+
+#[tauri::command]
+fn generate_report_cmd(document: WorkspaceDocument, sections: ReportSections) -> GeneratedReport {
+    let analysis = compute_analysis(document);
+    let html = generate_html_report(
+        &analysis.document,
+        &analysis.pinch,
+        &analysis.targets,
+        &analysis.feasibility,
+        &analysis.utility_placement,
+        &analysis.hen_eval,
+        &analysis.remaining_problem,
+        &analysis.nam,
+        &analysis.loops,
+        &analysis.paths,
+        &analysis.disturbances,
+        &analysis.exergy,
+        sections,
+    );
+    let markdown = generate_markdown_report(
+        &analysis.document,
+        &analysis.pinch,
+        &analysis.targets,
+        &analysis.hen_eval,
+        &analysis.remaining_problem,
+        &analysis.exergy,
+    );
+    GeneratedReport { html, markdown }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -309,14 +540,24 @@ pub fn run() {
             open_int_file,
             open_json_file,
             save_json_file,
+            save_text_file,
             new_demo_workspace,
             analyze_workspace,
             sweep_dt_min_cmd,
             place_exchanger_cmd,
+            update_exchanger_cmd,
             remove_exchanger_cmd,
             set_stream_split_cmd,
             apply_loop_path_shift_cmd,
             analyze_shift_cost_cmd,
+            estimate_htc_cmd,
+            verify_exchanger_thermal_cmd,
+            get_cost_catalog_cmd,
+            estimate_cost_correlation_cmd,
+            analyze_retrofit_cmd,
+            run_sensitivity_cmd,
+            evaluate_furnace_cmd,
+            generate_report_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running hinttoR Tauri application");
