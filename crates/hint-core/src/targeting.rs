@@ -1,13 +1,15 @@
 //! Area Target (Bath Formula), Minimum Number of Units (`N_min`),
 //! Cost Target (CAPEX / OPEX / TAC), and `ΔT_min` sweep & optimization.
 
+use serde::{Deserialize, Serialize};
+
 use crate::model::{CostCorrelation, Stream, StreamKind};
 use crate::pinch::{analyze_pinch, PinchResult};
 
 const EPS: f64 = 1e-7;
 
 /// Utility specification used for balanced composite curves and operating cost.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct UtilitySpec {
     pub t_supply: f64,
     pub t_target: f64,
@@ -18,7 +20,7 @@ pub struct UtilitySpec {
 }
 
 /// Economic parameters for Cost Targeting.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CostModel {
     /// Heat exchanger capital cost correlation `Cost = a + b * Area^c`.
     pub exchanger_cost: CostCorrelation,
@@ -75,7 +77,7 @@ impl CostModel {
 }
 
 /// Minimum number of heat exchanger units (`N_min`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitTargets {
     pub hot_streams_above: usize,
     pub cold_streams_above: usize,
@@ -92,7 +94,7 @@ pub struct UnitTargets {
 }
 
 /// A single vertical enthalpy interval contribution to the Bath Formula Area Target.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct AreaInterval {
     pub h_low: f64,
     pub h_high: f64,
@@ -105,7 +107,7 @@ pub struct AreaInterval {
 }
 
 /// Complete Area Target result (Bath Formula).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AreaTargetResult {
     /// Total minimum heat transfer area (`m²`).
     pub total_area: f64,
@@ -116,7 +118,7 @@ pub struct AreaTargetResult {
 }
 
 /// Combined Energy, Unit, Area, and Cost targets at a single `ΔT_min`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TargetSummary {
     pub dt_min: f64,
     pub q_hot_min: f64,
