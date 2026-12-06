@@ -1,4 +1,4 @@
-# Архитектура `hinttoR` (v2 — Engineering Workstation Architecture)
+# Архитектура `Hitori` (ранее `hinttoR`, v2 — Engineering Workstation Architecture)
 
 > **Статус:** **реализована в v2** (ветки `feat/core-v2-upgrade` и `feat/ui-workstation-v2`, вмержены в `dev`, **23/23 теста PASS**, **0 предупреждений `clippy`**, **0 ошибок TypeScript**, собран автономный `hinttoR.exe` v2). Основана на аудите оригинала HINT 2.2 ([HINT_ORIGINAL_SPEC.md](HINT_ORIGINAL_SPEC.md)) и синтезе теории пинч-анализа ([THEORY_DIGEST.md](THEORY_DIGEST.md)).
 > **Принцип разделения:** расчётная термодинамика, графика/UI и системный слой ОС строго разделены. Модуль ИИ-ассистента (`crates/hint-ai`) **отложен** до полной реализации и отладки инженерного ядра и рабочей станции.

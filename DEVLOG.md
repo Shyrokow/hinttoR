@@ -1,4 +1,4 @@
-# Дневник разработки `hinttoR` (DEVLOG)
+# Дневник разработки `Hitori` (ранее `hinttoR`) — DEVLOG
 
 Здесь фиксируется вся история исследования оригинала, архитектурные решения, прогресс и следующие шаги.
 
@@ -152,6 +152,11 @@
 * `cargo test --offline --workspace`: **23/23 теста PASS** (13 unit + 3 `sample_int_files` + 7 `smith_textbook`).
 * `cargo clippy --offline --workspace --tests -- -D warnings`: **0 предупреждений**.
 * `cargo build --offline --release -p hinttor-app --features custom-protocol`: собран и скопирован в корень проекта **`hinttoR.exe` (`10 690 560 байт`, `10.2 МБ`)**. Проверено бинарно: содержит встроенный бандл `index-BdVncP-u.js` / `index-BxPZoiM7.css` и собран без `cfg(dev)` (запускается автономно без локального dev-сервера).
+
+### Ребрендинг: `hinttoR` → `Hitori` и минималистичный логотип
+* Проект и GitHub-репозиторий переименованы из `hinttoR` в **`Hitori`** (`https://github.com/Shyrokow/hitori`, публичный репозиторий).
+* Создан минималистичный векторный логотип [docs/assets/logo.svg](docs/assets/logo.svg) (и [ui/public/logo.svg](ui/public/logo.svg)) — геометрическая буква **H** из красного горячего потока, синего холодного потока и янтарной перемычки с узлом пинч-точки; сгенерированы многоразмерные иконки `src-tauri/icons/icon.png` (256×256) и `src-tauri/icons/icon.ico` (16–256 px).
+* Обновлены `src-tauri` (`hitori-app` / `com.shyrokow.hitori`), UI (`Hitori v2.0`, иконка в верхнем меню, сохранение `.hitori.json` с обратной совместимостью `.hint.json`), HTML/Markdown-отчёты и вся документация; собран автономный **`Hitori.exe`**.
 
 ### Следующие шаги (открытый бэклог)
 * [ ] Точечная сверка 5 таблиц/функций оригинала в Ghidra (таблица стоимости 22 типов ТО, `CCambiador::Serialize`, экспорт обратно в `.int` v22).

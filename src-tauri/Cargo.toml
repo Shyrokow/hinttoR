@@ -1,13 +1,13 @@
 [package]
-name = "hinttor-app"
+name = "hitori-app"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "hinttoR desktop app (Tauri v2 + Rust Pinch/HEN engine)"
+description = "Hitori desktop app (Tauri v2 + Rust Pinch/HEN engine)"
 
 [lib]
-name = "hinttor_app_lib"
+name = "hitori_app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

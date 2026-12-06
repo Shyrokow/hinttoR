@@ -211,9 +211,9 @@ export async function pickOpenProjectFile(): Promise<string | null> {
   const selected = await open({
     multiple: false,
     filters: [
-      { name: "Проекты HINT / hinttoR", extensions: ["int", "json"] },
+      { name: "Проекты Hitori / HINT", extensions: ["int", "json"] },
       { name: "Legacy HINT 2.2 (*.int)", extensions: ["int"] },
-      { name: "hinttoR JSON (*.hint.json)", extensions: ["json"] },
+      { name: "Hitori JSON (*.hitori.json, *.hint.json)", extensions: ["json"] },
     ],
   });
   return typeof selected === "string" ? selected : null;
@@ -221,10 +221,10 @@ export async function pickOpenProjectFile(): Promise<string | null> {
 
 export async function pickSaveProjectFile(defaultName: string): Promise<string | null> {
   const selected = await save({
-    defaultPath: defaultName.endsWith(".hint.json")
+    defaultPath: defaultName.endsWith(".hitori.json") || defaultName.endsWith(".hint.json")
       ? defaultName
-      : `${defaultName.replace(/\.int$/i, "")}.hint.json`,
-    filters: [{ name: "hinttoR JSON (*.hint.json)", extensions: ["json"] }],
+      : `${defaultName.replace(/\.int$/i, "")}.hitori.json`,
+    filters: [{ name: "Hitori JSON (*.hitori.json)", extensions: ["json"] }],
   });
   return typeof selected === "string" ? selected : null;
 }

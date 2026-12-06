@@ -1,15 +1,25 @@
-# hinttoR
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="Hitori Logo" width="84" height="84" />
+</p>
 
-Современное кроссплатформенное переосмысление инженерного ПО **HINT 2.2** (*Heat Integration*, Universidad de Valladolid, 2000–2007) для **пинч-анализа (Pinch Analysis)**, целеуказания и синтеза сетей теплообменников (**HEN**) — на **Rust + Tauri v2**.
+<h1 align="center">Hitori</h1>
+
+<p align="center">
+  <b>Инженерная рабочая станция пинч-анализа и синтеза теплообменных сетей (HEN) на Rust + Tauri v2</b><br/>
+  Современное переосмысление <b>HINT 2.2</b> (Universidad de Valladolid, 2000–2007)
+</p>
+
+---
 
 ## Ключевые цели проекта
-1. **Полная замена легаси-стека** (32-битный C++/MFC + ActiveX `.ocx` 1998–2006 гг., требующие ручной регистрации в реестре Windows 11) на нативный 64-битный движок на **Rust** и автономный бинарник `hinttoR.exe` на **Tauri v2**.
+1. **Полная замена легаси-стека** (32-битный C++/MFC + ActiveX `.ocx` 1998–2006 гг., требующие ручной регистрации в реестре Windows 11) на нативный 64-битный движок на **Rust** и автономный бинарник `Hitori.exe` на **Tauri v2**.
 2. **Инженерная рабочая станция (CAD Workbench):** чистый высококонтрастный интерфейс вокруг интерактивной **Grid Diagram**, научные векторные диаграммы (СК, БСК с карманами, Каскад, DFP, Супертаргетинг, Эксергия, Реконструкция), табличные редакторы и инспектор аппаратов с $T$-$Q$ профилями.
 3. **Строгая термодинамическая и экономическая точность:** опора на каноническую теорию пинч-анализа (Смит, Клемеш, Товажнянский, Капустенко, Ульев, 2000) и верификация 1-в-1 против оригинального `IntEn.exe` через Golden-тесты и точечную сверку формул.
-4. **Совместимость со старыми проектами `.int`** (декодирование `Windows-1251` → `UTF-8`, 212-байтный заголовок, экономика, 20 физсвойств) + современный открытый формат `.hint.json`.
+4. **Совместимость со старыми проектами `.int`** (декодирование `Windows-1251` → `UTF-8`, 212-байтный заголовок, экономика, 20 физсвойств) + современный открытый формат `.hitori.json` (с полной поддержкой `.hint.json`).
 
-> **Текущее состояние (v2.0):** реализованы обновлённое ядро **`hint-core` v2** (**23/23 теста PASS**, **0 предупреждений Clippy**), **22 IPC-команды** Tauri v2, пересобранный CAD-интерфейс **Desktop Workbench v2** (светлая тема *Engineering Paper* + тёмная тема, Split View, интерактивная Grid Diagram, 8 векторных диаграмм, 6 инженерных мастеров) и автономный бинарник **`hinttoR.exe`** (`10.2 МБ`, запускается напрямую без dev-сервера).
+> **Текущее состояние (v2.0):** реализованы обновлённое ядро **`hint-core` v2** (**23/23 теста PASS**, **0 предупреждений Clippy**), **22 IPC-команды** Tauri v2, пересобранный CAD-интерфейс **Desktop Workbench v2** (светлая тема *Engineering Paper* + тёмная тема, Split View, интерактивная Grid Diagram, 8 векторных диаграмм, 6 инженерных мастеров) и автономный бинарник **`Hitori.exe`** (`~10.2 МБ`, запускается напрямую без dev-сервера).
 > **Статус ИИ-модуля (`crates/hint-ai`):** намеренно отложен до окончания инженерной отладки.
+> *(Ранее проект разрабатывался под рабочим названием `hinttoR` и был переименован в **Hitori**).*
 
 ---
 
@@ -20,11 +30,11 @@
 | [docs/THEORY_DIGEST.md](docs/THEORY_DIGEST.md) | **Прикладная выжимка теории пинч-анализа** (Смит и др. 2000, PinchTech, Kemper 2009, парогенератор НПЗ): все формулы, алгоритмы, таблицы $\Delta T_{\min}$, секции 1–2, DFP, RPA, Эксергия, Реконструкция и Сетевой пинч |
 | [docs/HINT_ORIGINAL_SPEC.md](docs/HINT_ORIGINAL_SPEC.md) | **Полный аудит оригинала HINT 2.2 (`IntEn.exe`):** 11 меню, 87 диалогов, 10 корреляций `Nu`/`h`, 20 физсвойств, 22 типа ТО, Lang Factor, фикс запуска `IntEn.exe` на Windows 11 и чек-лист Ghidra |
 | [docs/INT_FORMAT.md](docs/INT_FORMAT.md) | **Спецификация бинарного формата `.int` (v0.2):** истинный 212-байтный заголовок, записи потоков, 20 физсвойств, блок утилиты и теплообменника |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | **Архитектура `hinttoR` v2:** схема `hint-core` / `src-tauri` / `ui`, Gap Analysis ядра, IPC-контракт и поэтапный план пересборки |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | **Архитектура `Hitori` v2:** схема `hint-core` / `src-tauri` / `ui`, покрытие ядра, IPC-контракт и дорожная карта |
 | [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md) | **Спецификация интерфейса рабочей станции (UI/UX v2):** компоновка Desktop Workbench, тема «Engineering Paper», прямая работа на Grid Diagram и библиотека графиков |
 | [docs/FEATURE_MAP.md](docs/FEATURE_MAP.md) | Краткая карта меню и ActiveX-замен оригинала |
 | [docs/GIT_WORKFLOW.md](docs/GIT_WORKFLOW.md) | Стандарт веток (`main` / `dev` / `feat/*`), Conventional Commits и правила пуша |
-| [docs/DEV_RUNBOOK.md](docs/DEV_RUNBOOK.md) | Шпаргалка сборки, тестов, Clippy и выпуска автономного `hinttoR.exe` |
+| [docs/DEV_RUNBOOK.md](docs/DEV_RUNBOOK.md) | Шпаргалка сборки, тестов, Clippy и выпуска автономного `Hitori.exe` |
 | [DEVLOG.md](DEVLOG.md) | Хронологический дневник разработки (все решения, находки и результаты) |
 
 ---
@@ -32,11 +42,11 @@
 ## Структура репозитория
 
 ```text
-hinttoR/
-├── crates/hint-core/      # Чистое расчётное ядро на Rust (PTA, Targeting, HEN, Loops & Paths, .int, .hint.json)
-├── src-tauri/             # Десктопный хост Tauri v2 (IPC-команды, диалоги ОС, сборка hinttoR.exe)
+hitori/
+├── crates/hint-core/      # Чистое расчётное ядро на Rust (PTA, Targeting, HEN, Loops & Paths, Exergy, Retrofit, .int)
+├── src-tauri/             # Десктопный хост Tauri v2 (22 IPC-команды, диалоги ОС, сборка Hitori.exe)
 ├── ui/                    # Фронтенд рабочей станции (React 19 + TypeScript + Vite 6 + Tailwind v4)
-├── docs/                  # Вся инженерная, теоретическая и архитектурная документация
+├── docs/                  # Вся инженерная, теоретическая и архитектурная документация + logo.svg
 ├── Cargo.toml             # Cargo workspace
 └── DEVLOG.md              # Дневник разработки
 ```
@@ -56,9 +66,9 @@ cargo clippy --offline --workspace --tests -- -D warnings
 pnpm --dir ui typecheck
 pnpm --dir ui build
 
-# 3. Сборка автономного исполняемого файла hinttoR.exe в корне проекта
-cargo build --offline --release -p hinttor-app --features custom-protocol
-Copy-Item target\release\hinttor-app.exe .\hinttoR.exe -Force
+# 3. Сборка автономного исполняемого файла Hitori.exe в корне проекта
+cargo build --offline --release -p hitori-app --features custom-protocol
+Copy-Item target\release\hitori-app.exe .\Hitori.exe -Force
 ```
 
-> **Безопасность репозитория:** оригинальные бинарники (`Hint/`), учебные и промышленные `.int`-файлы, PDF-учебники (`*.pdf`, `*.doc`), собранный `hinttoR.exe` и секреты (`.env`) исключены через `.gitignore`.
+> **Безопасность репозитория:** оригинальные бинарники (`Hint/`), учебные и промышленные `.int`-файлы, PDF-учебники (`*.pdf`, `*.doc`), собранный `Hitori.exe` и секреты (`.env`) исключены через `.gitignore`.

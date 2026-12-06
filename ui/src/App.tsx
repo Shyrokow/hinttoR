@@ -817,11 +817,11 @@ export function App() {
         style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
       >
         <div className="flex items-center gap-0.5">
-          <span
-            className="font-bold text-[11.5px] tracking-tight mr-2 px-1.5 py-0.5 rounded-xs"
-            style={{ background: "var(--accent)", color: "#ffffff" }}
-          >
-            hinttoR
+          <span className="inline-flex items-center gap-1.5 mr-2 select-none">
+            <img src="/logo.svg" alt="Hitori" className="w-4 h-4 rounded-[3px]" />
+            <span className="font-bold text-[12px] tracking-tight" style={{ color: "var(--text-main)" }}>
+              Hitori
+            </span>
           </span>
 
           {renderMenuButton(
@@ -829,8 +829,8 @@ export function App() {
             "Файл",
             <>
               <MenuItem label="Новый демо-проект (4 потока)" onClick={() => void handleNewDemo()} />
-              <MenuItem label="Открыть (.int / .hint.json)…" shortcut="Ctrl+O" onClick={() => void handleOpenFile()} />
-              <MenuItem label="Сохранить проект (.hint.json)…" shortcut="Ctrl+S" disabled={!analysis} onClick={() => void handleSaveProject()} />
+              <MenuItem label="Открыть (.int / .hitori.json / .hint.json)…" shortcut="Ctrl+O" onClick={() => void handleOpenFile()} />
+              <MenuItem label="Сохранить проект (.hitori.json)…" shortcut="Ctrl+S" disabled={!analysis} onClick={() => void handleSaveProject()} />
               <MenuDivider />
               <MenuItem label="Инженерный отчёт (HTML / MD)…" disabled={!analysis} onClick={() => setModal({ kind: "report" })} />
             </>
@@ -967,7 +967,7 @@ export function App() {
             "help",
             "Справка",
             <>
-              <MenuItem label="О программе hinttoR v2 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
+              <MenuItem label="О программе Hitori v2 и горячие клавиши…" onClick={() => setModal({ kind: "about" })} />
             </>
           )}
         </div>
@@ -1377,7 +1377,7 @@ export function App() {
                 : "✓ Без переноса через пинч"}
             </span>
           )}
-          <span style={{ color: "var(--text-muted)" }}>hinttoR v2.0</span>
+          <span style={{ color: "var(--text-muted)" }}>Hitori v2.0</span>
         </div>
       </div>
 
@@ -1438,7 +1438,7 @@ export function App() {
               style={{ background: "var(--bg-header)", borderColor: "var(--border)" }}
             >
               <span className="font-semibold text-[12.5px] flex items-center gap-1.5">
-                <BookOpen size={13} /> О программе hinttoR v2.0 — Горячие клавиши
+                <BookOpen size={13} /> О программе Hitori v2.0 — Горячие клавиши
               </span>
               <button className="cad-btn" onClick={() => setModal({ kind: "none" })}>
                 <X size={13} />
@@ -1446,14 +1446,14 @@ export function App() {
             </div>
             <div className="p-3.5 space-y-3 text-[11.5px]">
               <p>
-                <b>hinttoR</b> — современная инженерная рабочая станция пинч-анализа и синтеза
+                <b>Hitori</b> — современная инженерная рабочая станция пинч-анализа и синтеза
                 теплообменных сетей (HEN), воссоздающая и расширяющая <b>HINT 2.2</b> (Universidad de
                 Valladolid) на базе вычислительного ядра Rust (<code>hint-core</code>) и Tauri v2.
               </p>
               <div className="grid grid-cols-2 gap-1.5 num text-[11px]">
                 {[
-                  ["Ctrl + O", "Открыть .int / .hint.json"],
-                  ["Ctrl + S", "Сохранить проект (.hint.json)"],
+                  ["Ctrl + O", "Открыть .int / .hitori.json"],
+                  ["Ctrl + S", "Сохранить проект (.hitori.json)"],
                   ["Ctrl + Z / Ctrl + Y", "Отменить / Повторить"],
                   ["Ctrl + T", "Сетка теплообменников (Grid)"],
                   ["Shift + C", "Составные кривые (CC)"],
